@@ -449,6 +449,7 @@ def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSE
         "ip": "",
         "score": None,
         "submit_reason": "",
+        "attestation": college.requires_attestation,
         "allow_unverified": bool(override and override.allow_unverified),
         "allow_move": bool(override and override.allow_move),
         "refusal": refusal.reason if refusal is not None and (attempt is None or refusal.created_at > attempt.started_at) else "",

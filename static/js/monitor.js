@@ -67,7 +67,7 @@
     var act = el("td", "actions");
     var live = row.status === "in_progress" || row.status === "locked";
     if (row.status === "locked") act.appendChild(button("Unlock", "unlock", row, "primary"));
-    if (!row.allow_unverified && row.status !== "submitted" && row.status !== "absent") act.appendChild(button("Allow unverified device", "allow_unverified", row));
+    if (row.attestation && !row.allow_unverified && row.status !== "submitted" && row.status !== "absent") act.appendChild(button("Allow unverified device", "allow_unverified", row));
     if (live && !row.allow_move) act.appendChild(button("Allow move", "allow_move", row));
     if (live) act.appendChild(button("Extend", "extend", row));
     if (live) act.appendChild(button("Force submit", "force_submit", row, "danger"));

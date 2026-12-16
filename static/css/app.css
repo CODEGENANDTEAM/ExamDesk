@@ -186,7 +186,7 @@ tr.bad td { background: color-mix(in srgb, var(--error) 7%, transparent); }
 .alerts { display: grid; gap: 6px; margin-bottom: 16px; }
 .alert { padding: 10px 14px; background: var(--error); color: #fff; font-size: 14px; display: flex; gap: 12px; align-items: center; }
 .alert button { margin-left: auto; background: transparent; border: 1px solid #fff; color: #fff; padding: 2px 8px; cursor: pointer; }
-.monitor td.actions { white-space: nowrap; }
+.monitor td.actions { min-width: 220px; }
 .monitor td.actions .btn { margin: 0 2px 4px 0; }
 .monitor tr.locked td { background: color-mix(in srgb, var(--error) 9%, transparent); }
 .monitor .viol { font-size: 12.5px; }

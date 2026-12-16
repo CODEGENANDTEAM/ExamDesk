@@ -71,7 +71,8 @@ class QuestionForm(forms.Form):
         self.fields["topics"].queryset = Topic.objects.filter(college=college)
         for i in range(1, MAX_OPTIONS + 1):
             self.fields[f"option_{i}"] = forms.CharField(
-                required=i <= MIN_OPTIONS, max_length=1000, label=f"Option {chr(64 + i)}"
+                required=i <= MIN_OPTIONS, max_length=1000, label=f"Option {chr(64 + i)}",
+                widget=forms.TextInput(attrs={"placeholder": f"Option {chr(64 + i)}" + ("" if i <= MIN_OPTIONS else " (optional)")}),
             )
 
     def option_fields(self):

@@ -136,7 +136,7 @@
   // ------------------------------------------------------------------ rendering (canvas: not selectable)
   function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
-  function drawText(canvas, text, fontSize, weight) {
+  function drawText(canvas, text, fontSize, weight, mark) {
     var dpr = window.devicePixelRatio || 1;
     var width = canvas.clientWidth || canvas.parentNode.clientWidth || 600;
     var ctx = canvas.getContext("2d");
@@ -162,6 +162,7 @@
     ctx.fillStyle = cssVar("--text");
     ctx.textBaseline = "top";
     lines.forEach(function (l, i) { ctx.fillText(l, 0, i * lineHeight + 2); });
+    if (!mark) return;
     // Faint per-question watermark inside the canvas itself.
     ctx.globalAlpha = 0.07;
     ctx.font = "600 12px " + cssVar("--sans");
@@ -172,7 +173,7 @@
   function renderQuestion() {
     if (!question) return;
     $("qnum").textContent = "Question " + question.position + " of " + question.total;
-    drawText($("qtext"), question.text, 19, "500");
+    drawText($("qtext"), question.text, 19, "500", true);
     var box = $("options");
     box.textContent = "";
     question.options.forEach(function (text, i) {
@@ -319,7 +320,7 @@
     else if (e.shiftKey && (k === "insert" || k === "delete")) kind = "copy_attempt";
     else if (mod && (k === "p" || k === "s")) kind = "print_attempt";
     else if (k === "f12" || (mod && e.shiftKey && ["i", "j", "c", "k"].indexOf(k) >= 0) || (mod && k === "u")) kind = "devtools";
-    else if (k === "f5" || (mod && k === "r")) kind = "blocked";
+    else if (k === "f5" || (mod && (k === "r" || k === "+" || k === "-" || k === "=" || k === "0"))) kind = "blocked";
     if (kind) {
       e.preventDefault();
       e.stopPropagation();
@@ -340,8 +341,9 @@
     var open = document.fullscreenElement ? (gapW > 100 || gapH > 100) : (gapW > 200 || gapH > 250);
     if (open && !devtoolsOpen) report("devtools", "viewport gap " + gapW + "x" + gapH);
     devtoolsOpen = open;
-    var small = window.innerWidth < screen.availWidth * 0.75 || window.innerHeight < screen.availHeight * 0.6;
-    if (small && !smallWindow && document.fullscreenElement) report("window_resized", window.innerWidth + "x" + window.innerHeight);
+    // Outer size is the real window (unaffected by page zoom or docked tools).
+    var small = window.outerWidth < screen.availWidth * 0.75 || window.outerHeight < screen.availHeight * 0.6;
+    if (small && !smallWindow) report("window_resized", window.outerWidth + "x" + window.outerHeight);
     smallWindow = small;
   }
   window.addEventListener("resize", checkWindow);
@@ -425,9 +427,20 @@
   function enterFullscreen() {
     var el = document.documentElement;
     if (!el.requestFullscreen) return Promise.reject(new Error("no fullscreen"));
-    return el.requestFullscreen({ navigationUI: "hide" });
+    // Some embedded browsers never settle the promise; give up after 4 s.
+    return Promise.race([
+      el.requestFullscreen({ navigationUI: "hide" }),
+      new Promise(function (_, reject) { setTimeout(function () { reject(new Error("timeout")); }, 4000); })
+    ]).then(function () {
+      if (!document.fullscreenElement) throw new Error("not in full screen");
+    });
   }
   $("start-btn").addEventListener("click", function () {
+    if (window.screen && window.screen.isExtended === true) {
+      // Refuse to start rather than count it: the student can unplug the second screen first.
+      $("start-msg").textContent = "A second monitor is connected. Disconnect it (or ask your invigilator), then try again.";
+      return;
+    }
     enterFullscreen().then(function () {
       $("ov-start").hidden = true;
       armed = true;
