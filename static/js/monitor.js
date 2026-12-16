@@ -11,7 +11,17 @@
   var order = [];
   var filter = "all";
   var socket = null, socketOk = false;
-  var STATUS_TEXT = { not_started: "not started", in_progress: "writing", locked: "LOCKED", submitted: "submitted", absent: "absent" };
+  var STATUS_TEXT = {
+    not_started: "not started", waiting: "waiting room", warning: "warning screen", ready: "acknowledged",
+    in_progress: "writing", locked: "LOCKED", submitted: "submitted", absent: "absent"
+  };
+  var PRE = { waiting: true, warning: true, ready: true };
+  var ACTIVE = { waiting: true, warning: true, ready: true, in_progress: true, locked: true };
+  function matches(row) {
+    if (filter === "all") return true;
+    if (filter === "pre") return !!PRE[row.status];
+    return row.status === filter;
+  }
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -26,6 +36,7 @@
   }
   function stamp(row) {
     row._deadlineMs = row.deadline ? Date.parse(row.deadline) : 0;
+    row._startMs = row.starts_at ? Date.now() + (row.starts_in || 0) * 1000 : 0;
     return row;
   }
 
@@ -50,7 +61,10 @@
     tr.appendChild(name);
     var st = el("td");
     st.appendChild(el("span", "pill " + row.status, STATUS_TEXT[row.status] || row.status));
+    if (row.final_warning) st.appendChild(el("span", "pill final", "final warning"));
+    if (row.warning_ack_at) st.appendChild(el("div", "small muted", "warning acknowledged " + row.warning_ack_at + (row.warning_ack_late ? " (late)" : "")));
     if (row.submit_reason) st.appendChild(el("div", "small muted", row.submit_reason));
+    if (row.recovered && row.status === "submitted") st.appendChild(el("div", "small muted", "was recovered once"));
     if (row.refusal) st.appendChild(el("div", "small viol", "refused: " + row.refusal));
     // The exam page polls every 15 s; a quiet browser was closed, blocked or tampered with.
     if (row.silent) st.appendChild(el("div", "small viol", "browser silent" + (row.last_seen ? " since " + new Date(row.last_seen).toLocaleTimeString("en-IN") : "")));
@@ -67,15 +81,22 @@
     if (row.ip) pc.appendChild(el("div", "muted mono", row.ip));
     tr.appendChild(pc);
     var act = el("td", "actions");
-    var live = row.status === "in_progress" || row.status === "locked";
+    var live = !!ACTIVE[row.status];
     if (row.status === "locked") act.appendChild(button("Unlock", "unlock", row, "primary"));
     if (row.attestation && !row.allow_unverified && row.status !== "submitted" && row.status !== "absent") act.appendChild(button("Allow unverified device", "allow_unverified", row));
     if (live && !row.allow_move) act.appendChild(button("Allow move", "allow_move", row));
     if (live) act.appendChild(button("Extend", "extend", row));
     if (live) act.appendChild(button("Force submit", "force_submit", row, "danger"));
+    if (row.recovery) {
+      var rb = button(row.recovery.pending_until ? "New recovery code" : "Issue recovery code", "recovery", row, row.recovery.available ? "" : "");
+      if (!row.recovery.available) { rb.disabled = true; rb.title = row.recovery.reason; }
+      act.appendChild(rb);
+      if (!row.recovery.available) act.appendChild(el("span", "why", row.recovery.reason));
+      else if (row.recovery.pending_until) act.appendChild(el("span", "why", "code issued, valid until " + row.recovery.pending_until));
+    }
     if (row.allow_move) act.appendChild(el("span", "pill", "move allowed"));
     tr.appendChild(act);
-    tr.hidden = filter !== "all" && row.status !== filter;
+    tr.hidden = !matches(row);
     return tr;
   }
 
@@ -105,7 +126,7 @@
     var c = {};
     order.forEach(function (id) { var s = rows[id].status; c[s] = (c[s] || 0) + 1; });
     var parts = [];
-    ["in_progress", "locked", "submitted", "not_started", "absent"].forEach(function (k) { if (c[k]) parts.push(c[k] + " " + STATUS_TEXT[k]); });
+    ["waiting", "warning", "ready", "in_progress", "locked", "submitted", "not_started", "absent"].forEach(function (k) { if (c[k]) parts.push(c[k] + " " + STATUS_TEXT[k]); });
     document.getElementById("counts").textContent = order.length + " students · " + parts.join(" · ");
   }
 
@@ -115,7 +136,9 @@
       var row = rows[tr.getAttribute("data-student")];
       var cell = tr.querySelector("[data-left]");
       if (!row || !cell) return;
-      if (row.status === "in_progress" || row.status === "locked") cell.textContent = fmt(Math.max(0, Math.round((row._deadlineMs - now) / 1000)));
+      var toStart = Math.round((row._startMs - now) / 1000);
+      if (ACTIVE[row.status] && row._startMs && toStart > 0) cell.textContent = "starts in " + fmt(toStart);
+      else if (ACTIVE[row.status]) cell.textContent = fmt(Math.max(0, Math.round((row._deadlineMs - now) / 1000)));
       else cell.textContent = "–";
     });
   }
@@ -167,6 +190,7 @@
     var action = b.getAttribute("data-action"), id = b.getAttribute("data-student"), row = rows[id];
     var payload = { action: action };
     var who = row.roll_no + " " + row.name;
+    if (action === "recovery") return openRecovery(row);
     if (action === "extend") {
       var minutes = window.prompt("Extend time for " + who + " by how many minutes?", "5");
       if (!minutes) return;
@@ -185,6 +209,68 @@
       if (!res.ok) window.alert(res.error || "Action failed.");
     }).catch(function () { window.ExamDesk.busy(b, false); window.alert("Network error."); });
   });
+
+  // ------------------------------------------------------------------ recovery code dialog
+  var dlg = document.getElementById("recovery-dialog");
+  var recRow = null;
+  function recError(text) {
+    var e = document.getElementById("rec-error");
+    e.textContent = text || ""; e.hidden = !text;
+    document.getElementById("rec-reason").setAttribute("aria-invalid", text ? "true" : "false");
+  }
+  function openRecovery(row) {
+    recRow = row;
+    document.getElementById("rec-form-view").hidden = false;
+    document.getElementById("rec-code-view").hidden = true;
+    document.getElementById("rec-who").textContent = row.roll_no + " " + row.name + " · " + (STATUS_TEXT[row.status] || row.status) +
+      (row.submit_reason ? " (" + row.submit_reason + ")" : "") + " · " + row.violations + " counted violation(s)";
+    document.getElementById("rec-reason").value = "";
+    recError("");
+    var body = document.getElementById("rec-viols");
+    body.textContent = "";
+    var loading = el("tr"); var td = el("td", "muted", "Loading…"); td.colSpan = 3; loading.appendChild(td); body.appendChild(loading);
+    fetch(detailTpl.replace("/0/", "/" + row.student + "/") + "violations/", { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { return r.json(); }).then(function (data) {
+        body.textContent = "";
+        if (!data.violations.length) { var tr = el("tr"); var c = el("td", "muted", "None."); c.colSpan = 3; tr.appendChild(c); body.appendChild(tr); }
+        data.violations.forEach(function (v) {
+          var tr = el("tr");
+          tr.appendChild(el("td", "mono", v.at));
+          var k = el("td", "", v.kind); if (v.detail) k.appendChild(el("div", "small muted", v.detail)); tr.appendChild(k);
+          tr.appendChild(el("td", v.counted ? "" : "muted", v.action));
+          body.appendChild(tr);
+        });
+      }).catch(function () { body.textContent = ""; });
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", "");
+    document.getElementById("rec-reason").focus();
+  }
+  dlg.addEventListener("click", function (e) {
+    if (e.target.closest("[data-close]")) dlg.close();
+  });
+  document.getElementById("rec-issue").addEventListener("click", function () {
+    var b = this, reason = document.getElementById("rec-reason").value.trim();
+    if (reason.length < 3) { recError("Enter the reason for the recovery."); document.getElementById("rec-reason").focus(); return; }
+    recError("");
+    window.ExamDesk.busy(b, true);
+    window.ExamDesk.postForm(detailTpl.replace("/0/", "/" + recRow.student + "/") + "recovery/", { reason: reason }).then(function (res) {
+      window.ExamDesk.busy(b, false);
+      if (res.row) upsert(res.row);
+      if (!res.ok) { recError(res.error || "Could not issue a code."); return; }
+      document.getElementById("rec-form-view").hidden = true;
+      document.getElementById("rec-code-view").hidden = false;
+      document.getElementById("rec-code-who").textContent = recRow.roll_no + " " + recRow.name;
+      document.getElementById("rec-code").textContent = res.code;
+      document.getElementById("rec-expiry").textContent = "One use, for this student only. Valid for " + res.minutes +
+        " minutes (until " + res.expires_text + " IST). It is not stored in readable form: if lost, issue a new one.";
+      document.getElementById("rec-copy").focus();
+    }).catch(function () { window.ExamDesk.busy(b, false); recError("Network error."); });
+  });
+  document.getElementById("rec-copy").addEventListener("click", function () {
+    var b = this, text = document.getElementById("rec-code").textContent;
+    var done = function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy code"; }, 1500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () {});
+  });
+  dlg.addEventListener("close", function () { document.getElementById("rec-code").textContent = ""; });
 
   document.getElementById("filters").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-filter]");

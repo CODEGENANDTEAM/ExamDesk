@@ -1,5 +1,6 @@
 import csv
 
+from django.conf import settings
 from django.contrib import messages
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -7,7 +8,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from academics.models import Student
-from accounts.utils import audit, staff_required
+from accounts.utils import audit, csv_safe, staff_required
 
 from . import broadcast, services
 from .forms import ExamForm
@@ -163,7 +164,7 @@ def monitor_action(request, pk, student_pk):
             if attempt is None:
                 raise services.ExamError("no_attempt", "The student has not started.")
             if action == "unlock":
-                services.unlock(attempt)
+                services.unlock(attempt, actor=request.user)
             elif action == "extend":
                 try:
                     minutes = int(request.POST.get("minutes", "0"))
@@ -174,13 +175,66 @@ def monitor_action(request, pk, student_pk):
             elif action == "force_submit":
                 if attempt.is_final:
                     raise services.ExamError("final", "Already submitted.")
-                services.finalize(attempt, Attempt.SubmitReason.FACULTY)
+                services.finalize(attempt, Attempt.SubmitReason.FACULTY, actor=request.user)
     except services.ExamError as exc:
         return JsonResponse({"error": exc.message}, status=409)
     audit(request, f"attempt.{action}", target=f"{exam.title} / {student.roll_no}", **detail)
     attempt = exam.attempts.filter(student=student).first()
     row = services.row_for(exam, student, attempt, override=services.override_for(exam, student))
     return JsonResponse({"ok": True, "row": row})
+
+
+def _attempt_or_404(request, pk, student_pk):
+    exam = _exam(request, pk)
+    student = get_object_or_404(Student, pk=student_pk, college=request.college)
+    attempt = exam.attempts.filter(student=student).select_related("exam__college", "student").first()
+    return exam, student, attempt
+
+
+@staff_required
+def attempt_violations(request, pk, student_pk):
+    """Violations of one attempt, for review before issuing a recovery code."""
+    exam, student, attempt = _attempt_or_404(request, pk, student_pk)
+    items = []
+    if attempt is not None:
+        for v in attempt.violations.order_by("created_at"):
+            items.append({
+                "at": timezone.localtime(v.created_at).strftime("%H:%M:%S"),
+                "kind": v.get_kind_display(),
+                "detail": v.detail,
+                "action": v.get_action_display(),
+                "counted": v.counted,
+            })
+    row = services.row_for(exam, student, attempt, override=services.override_for(exam, student))
+    return JsonResponse({"violations": items, "row": row})
+
+
+@staff_required
+@require_POST
+def issue_recovery_code(request, pk, student_pk):
+    """One-time code for THIS student's attempt; shown once, stored hashed, reason required."""
+    exam, student, attempt = _attempt_or_404(request, pk, student_pk)
+    if attempt is None:
+        return JsonResponse({"error": "The student has not signed in."}, status=409)
+    reason = request.POST.get("reason", "")
+    try:
+        code, record = services.issue_recovery_code(attempt, actor=request.user, reason=reason)
+    except services.ExamError as exc:
+        return JsonResponse({"error": exc.message}, status=400 if exc.code == "reason_required" else 409)
+    audit(
+        request, "attempt.recovery_code", target=f"{exam.title} / {student.roll_no}", exam=exam.pk, roll_no=student.roll_no,
+        reason=record.reason, expires=timezone.localtime(record.expires_at).strftime("%H:%M:%S"), status=attempt.status,
+    )
+    attempt.refresh_from_db()
+    row = services.row_for(exam, student, attempt, override=services.override_for(exam, student))
+    return JsonResponse({
+        "ok": True,
+        "code": code,
+        "expires_at": record.expires_at.isoformat(),
+        "expires_text": timezone.localtime(record.expires_at).strftime("%H:%M"),
+        "minutes": settings.RECOVERY_CODE_TTL_SECONDS // 60,
+        "row": row,
+    })
 
 
 @staff_required
@@ -193,13 +247,6 @@ def exam_results(request, pk):
     return render(request, "exams/results.html", {"exam": exam, "rows": rows, "avg": avg, "scored": len(scored)})
 
 
-def _csv_safe(value) -> str:
-    """Stop spreadsheet formula injection from student names, roll numbers or PC names."""
-    text = "" if value is None else str(value)
-    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
-        return "'" + text
-    return text
-
 
 @staff_required
 def exam_results_csv(request, pk):
@@ -210,7 +257,7 @@ def exam_results_csv(request, pk):
     writer = csv.writer(response)
     writer.writerow(["roll_no", "name", "class", "status", "score", "total", "violations", "submit_reason", "pc", "ip"])
     for r in rows:
-        writer.writerow([_csv_safe(v) for v in (r["roll_no"], r["name"], r["class"], r["status"], "" if r["score"] is None else r["score"], r["total"], r["violations"], r["submit_reason"], r["pc"], r["ip"])])
+        writer.writerow([csv_safe(v) for v in (r["roll_no"], r["name"], r["class"], r["status"], "" if r["score"] is None else r["score"], r["total"], r["violations"], r["submit_reason"], r["pc"], r["ip"])])
     audit(request, "exam.results_export", target=exam.title, exam=exam.pk)
     return response
 

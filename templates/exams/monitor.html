@@ -12,6 +12,7 @@
     <span class="spacer"></span>
     <div class="filters" id="filters" role="group" aria-label="Filter students">
       <button type="button" class="btn small on" aria-pressed="true" data-filter="all">All</button>
+      <button type="button" class="btn small" aria-pressed="false" data-filter="pre">Waiting</button>
       <button type="button" class="btn small" aria-pressed="false" data-filter="locked">Locked</button>
       <button type="button" class="btn small" aria-pressed="false" data-filter="in_progress">Writing</button>
       <button type="button" class="btn small" aria-pressed="false" data-filter="not_started">Not started</button>
@@ -22,6 +23,29 @@
     <thead><tr><th>Roll no</th><th>Name</th><th>Status</th><th class="num">Answered</th><th class="num">Time left</th><th class="num">Violations</th><th>Latest</th><th>PC</th><th>Actions</th></tr></thead>
     <tbody id="rows"><tr><td colspan="9" class="muted">Loading…</td></tr></tbody>
   </table></div>
+
+  <dialog class="modal" id="recovery-dialog" aria-labelledby="rec-title">
+    <div class="modal-body" id="rec-form-view">
+      <div class="eyebrow">Recovery code</div>
+      <h2 id="rec-title">Issue a recovery code</h2>
+      <p id="rec-who" class="small"></p>
+      <div><h3>Violations recorded</h3>
+        <div class="viol-list"><table><thead><tr><th>Time</th><th>Event</th><th>Result</th></tr></thead><tbody id="rec-viols"></tbody></table></div></div>
+      <div class="notice warning">The code reopens this student's exam once (a locked exam is unlocked; an auto-submitted one resumes with the time it had left). After that the student is on final warning: the next violation submits the exam for good, and no further code can be issued.</div>
+      <div class="field required"><label for="rec-reason">Reason</label>
+        <textarea id="rec-reason" maxlength="500" required aria-describedby="rec-reason-help rec-error"></textarea>
+        <span class="help" id="rec-reason-help">Recorded in the audit log, e.g. "accidental Alt+Tab, confirmed by invigilator".</span></div>
+      <p class="field-error" id="rec-error" role="alert" hidden></p>
+      <div class="modal-actions"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="rec-issue">Issue code</button></div>
+    </div>
+    <div class="modal-body" id="rec-code-view" hidden>
+      <div class="eyebrow">Recovery code · shown once</div>
+      <h2>Give this code to <span id="rec-code-who"></span></h2>
+      <div class="code-reveal" id="rec-code" aria-live="polite"></div>
+      <p class="small" id="rec-expiry"></p>
+      <div class="modal-actions"><button class="btn" type="button" id="rec-copy">Copy code</button><button class="btn primary" type="button" data-close>Done</button></div>
+    </div>
+  </dialog>
 </div>
 {% endblock %}
 {% block scripts %}<script src="{% static 'js/monitor.js' %}"></script>{% endblock %}

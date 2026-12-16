@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "base.html" %}{% load static %}
 {% block title %}{% if again %}Already submitted{% else %}Submitted{% endif %}{% endblock %}
 {% block content %}
 <div class="auth state-page">
@@ -15,7 +15,15 @@
     {% else %}
       <div class="notice info" role="status">Your result will appear here once your faculty publishes it. Sign in again later with the same exam code to see it.</div>
     {% endif %}
+    {% if can_recover %}<form class="stack" data-recover="{% url 'exam_api_recover' %}" novalidate>
+      <div class="field"><label for="recover-code">Enter recovery code from your invigilator</label>
+        <input id="recover-code" name="code" type="text" class="code-input" maxlength="12" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-describedby="recover-help">
+        <span class="help" id="recover-help">Only if your invigilator decided to reopen your exam. After a recovery, any violation submits your exam for good.</span></div>
+      <div class="notice" data-recover-msg role="alert" hidden></div>
+      <button class="btn primary block" type="submit">Use recovery code</button>
+    </form>{% endif %}
     <form method="post" action="{% url 'exam_signout' %}">{% csrf_token %}<button class="btn block" type="submit">Sign out</button></form>
   </div>
 </div>
 {% endblock %}
+{% block scripts %}{% if can_recover %}<script src="{% static 'js/recover.js' %}"></script>{% endif %}{% endblock %}

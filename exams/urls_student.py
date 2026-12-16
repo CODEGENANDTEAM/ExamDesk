@@ -18,4 +18,6 @@ urlpatterns = [
     path("api/attest/nonce/", v.api_attest_nonce, name="exam_api_attest_nonce"),
     path("api/attest/", v.api_attest, name="exam_api_attest"),
     path("api/submit/", v.api_submit, name="exam_api_submit"),
+    path("api/ack/", v.api_ack, name="exam_api_ack"),
+    path("api/recover/", v.api_recover, name="exam_api_recover"),
 ]

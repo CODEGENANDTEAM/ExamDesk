@@ -11,6 +11,7 @@
     <div class="save-state" id="save-state" role="status" aria-live="polite">All answers saved</div>
     <div class="timer" id="timer" title="Time left" role="timer" aria-label="Time left">--:--</div>
     <button class="btn primary" id="submit-btn" type="button">Submit exam</button>
+    <div class="final-banner" id="final-banner" role="alert" hidden>Final warning: any violation submits your exam</div>
   </header>
   <div class="exam-body">
     <aside class="navigator">
@@ -34,11 +35,59 @@
   </div>
 </div>
 
-<div class="overlay" id="ov-start">
+<div class="overlay calm" id="ov-boot"><p class="count">Connecting…</p></div>
+
+<div class="overlay calm" id="ov-waiting" hidden aria-labelledby="wait-title">
+  <div class="panel">
+    <div class="eyebrow">Waiting room · {{ student.roll_no }} · {{ student.name }}</div>
+    <h1 id="wait-title">{{ exam.title }}</h1>
+    <dl class="facts">
+      <div><dt>Class</dt><dd>{{ student.class_group.name }}</dd></div>
+      <div><dt>Duration</dt><dd>{{ exam.duration_minutes }} minutes</dd></div>
+      <div><dt>Questions</dt><dd>{{ attempt.total }}</dd></div>
+      <div><dt>Starts</dt><dd>{{ attempt.started_at|date:"h:i A" }} IST</dd></div>
+    </dl>
+    <div><div class="countdown-label">Exam starts in</div><div class="countdown" id="wait-countdown" role="timer" aria-live="off">--:--</div></div>
+    <ul class="checks-list" id="ready-checks" aria-label="Readiness checks">
+      <li id="chk-conn">Connection: checking</li>
+      <li id="chk-fs">Full screen: checking</li>
+      <li id="chk-mon">Single monitor: checking</li>
+      <li id="chk-pc" hidden>Lab PC: checking</li>
+    </ul>
+    <div class="notice info">Please wait. Do not switch windows or close this page. One minute before the start you will be asked to read the exam rules and enter full screen.</div>
+  </div>
+</div>
+
+<div class="overlay warning-screen" id="ov-warning" hidden role="dialog" aria-modal="true" aria-labelledby="warn-title">
+  <div class="panel">
+    <div class="eyebrow">{{ student.roll_no }} · {{ student.name }} · {{ exam.title }}</div>
+    <h1 id="warn-title"><span data-normal>Before you start: read this</span><span data-final hidden>Final warning</span></h1>
+    <p>These actions are detected and recorded:</p>
+    <ul class="warn-list">{% for t in triggers %}<li>{{ t }}</li>{% endfor %}</ul>
+    <ul class="consequences" data-normal>{% for r in rules %}<li>{{ r }}</li>{% endfor %}</ul>
+    <ul class="consequences" data-final hidden>{% for r in final_rules %}<li>{{ r }}</li>{% endfor %}</ul>
+    <p class="small muted">Your invigilator sees every event live. Answers save automatically.</p>
+    <label class="ack-check"><input type="checkbox" id="ack-box"> I have read and understood</label>
+    <button class="btn primary big block" id="ack-btn" type="button" disabled>Enter full screen and continue</button>
+    <p class="count" id="warn-clock" aria-live="polite"></p>
+    <p class="small text-error" id="ack-msg" role="alert"></p>
+  </div>
+</div>
+
+<div class="overlay calm" id="ov-ready" hidden aria-labelledby="ready-title">
+  <div class="panel">
+    <div class="eyebrow">{{ student.roll_no }} · {{ student.name }}</div>
+    <h1 id="ready-title">You are ready</h1>
+    <div><div class="countdown-label">Exam starts in</div><div class="countdown" id="ready-countdown" role="timer">--:--</div></div>
+    <p>Stay in full screen. Question 1 opens for everyone at the same moment.</p>
+  </div>
+</div>
+
+<div class="overlay" id="ov-start" hidden>
   <div class="eyebrow">{{ student.roll_no }} · {{ student.name }}</div>
   <h1>{{ exam.title }}</h1>
-  <p>The exam runs in full screen. Switching tabs or windows, leaving full screen, copying, printing, opening developer tools, reloading the page or using a second monitor is recorded and locks your exam{% if exam.college.violation_policy == 'lock_then_submit' %}; a second violation submits it{% else %}; a third violation submits it{% endif %}. Answers save automatically.</p>
-  <div><button class="btn primary big" id="start-btn" type="button">Enter full screen and start</button></div>
+  <p>You have already acknowledged the rules. Return to full screen to continue your exam.</p>
+  <div><button class="btn primary big" id="start-btn" type="button">Enter full screen and continue</button></div>
   <p class="count" id="start-msg"></p>
 </div>
 <div class="overlay" id="ov-fullscreen" hidden>
@@ -50,6 +99,12 @@
   <h1 id="ov-locked-title">Exam locked</h1>
   <p id="locked-reason">A violation was recorded. Raise your hand; only your invigilator can unlock the exam. Your answers so far are saved.</p>
   <p class="count" id="locked-count"></p>
+  <form class="recover-form" id="locked-recover" hidden novalidate>
+    <label for="recover-code"><strong>Enter recovery code from your invigilator</strong></label>
+    <input id="recover-code" name="code" type="text" maxlength="12" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false">
+    <button class="btn primary block" type="submit">Use recovery code</button>
+    <p class="small text-error" id="recover-msg" role="alert"></p>
+  </form>
 </div>
 <div class="overlay done" id="ov-done" hidden role="alertdialog" aria-labelledby="ov-done-title" aria-describedby="done-reason">
   <h1 id="ov-done-title">Exam submitted</h1>

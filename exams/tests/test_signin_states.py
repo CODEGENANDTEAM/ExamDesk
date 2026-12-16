@@ -76,8 +76,8 @@ class SignInStateTests(ExamDeskTestCase):
         body = self.signin(exam=future).json()
         self.assertEqual(body["error"], "not_open")
         local = timezone.localtime(start, services.EXAM_TZ)
-        self.assertEqual(body["message"], f"This exam opens at {local:%d %b %Y, %I:%M %p} IST.")
-        self.assertTrue(3500 <= body["opens_in"] <= 3600)
+        self.assertEqual(body["message"], f"This exam opens at {local:%d %b %Y, %I:%M %p} IST. Sign-in opens 5 minutes before the start.")
+        self.assertTrue(3200 <= body["opens_in"] <= 3300)  # sign-in (waiting room) opens at T0 - 5 min
         self.assertFalse(future.attempts.exists())
 
     def test_closed_without_attempt(self):

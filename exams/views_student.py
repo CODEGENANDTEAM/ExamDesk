@@ -6,6 +6,7 @@ to options by their index in its own shuffled order.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import time
 from functools import wraps
@@ -21,7 +22,7 @@ from accounts.utils import client_ip, rate_exceeded, rate_hit
 
 from . import broadcast, services
 from .attestation import AttestationError, issue_nonce, verify_token
-from .models import Attempt, Exam, SignInLog, Violation
+from .models import Attempt, Exam, Violation
 from .services import ExamError
 
 SEAT = "exam_seat"
@@ -86,10 +87,21 @@ def exam_api(view):
 def state_payload(attempt: Attempt) -> dict:
     college = attempt.exam.college
     override = services.override_for(attempt.exam, attempt.student)
+    now = timezone.now()
+    starts_in = (attempt.started_at - now).total_seconds()
     return {
         "ok": True,
         "status": attempt.status,
-        "seconds_left": attempt.seconds_left(),
+        # Server-authoritative timeline: the browser only counts down between polls.
+        "phase": services.attempt_phase(attempt, now),
+        "starts_in": max(0.0, round(starts_in, 1)),
+        "warning_in": max(0.0, round(starts_in - settings.EXAM_WARNING_SECONDS, 1)),
+        "acknowledged": attempt.acknowledged,
+        "recovered": attempt.recovered,
+        "final_warning": attempt.recovered and not attempt.is_final,
+        "can_recover": attempt.status == Attempt.Status.LOCKED and not services.recovery_block_reason(attempt, now),
+        "device_verified": attempt.device_verified,
+        "seconds_left": attempt.seconds_left(now),
         "total": attempt.total,
         "answered": services.answered_positions(attempt) if not attempt.is_final else [],
         "violations": attempt.violation_count,
@@ -151,12 +163,13 @@ def signin_api(request):
         state, existing = services.signin_state(exam, student, token)
     except ExamError as exc:
         if exc.code == "elsewhere":
-            SignInLog.objects.create(exam=exam, student=student, ip=ip, reason=exc.code)
+            services.log_refusal(exam, student, ip, exc.code)
             broadcast.student_changed(exam, student)
             return _error(exc.code, exc.message, 409)
         extra = {}
         if exc.code == "not_open":
-            extra = {"opens_at": exam.starts_at.isoformat(), "opens_in": max(0, int((exam.starts_at - timezone.now()).total_seconds()))}
+            opens = services.signin_opens_at(exam)
+            extra = {"opens_at": opens.isoformat(), "opens_in": max(0, int((opens - timezone.now()).total_seconds()))}
         return _error(exc.code, exc.message, **extra)
     if state in ("submitted", "locked"):
         request.session.cycle_key()
@@ -178,7 +191,7 @@ def signin_api(request):
     try:
         return _admit_response(request, exam, student)
     except ExamError as exc:
-        SignInLog.objects.create(exam=exam, student=student, ip=ip, reason=exc.code)
+        services.log_refusal(exam, student, ip, exc.code)
         broadcast.student_changed(exam, student)
         return _error(exc.code, exc.message, 409 if exc.code == "elsewhere" else 400)
 
@@ -207,7 +220,7 @@ def signin_attest(request):
     except AttestationError as exc:
         rate_hit(attest_key, settings.SIGNIN_RATE_PER_IP)
         request.session.pop(PENDING, None)
-        SignInLog.objects.create(exam=exam, student=student, ip=ip, reason=f"device_unverified:{exc.code}"[:64])
+        services.log_refusal(exam, student, ip, f"device_unverified:{exc.code}"[:64])
         broadcast.student_changed(exam, student)
         return _error(
             "device_unverified",
@@ -218,7 +231,7 @@ def signin_attest(request):
     try:
         return _admit_response(request, exam, student, device=device)
     except ExamError as exc:
-        SignInLog.objects.create(exam=exam, student=student, ip=ip, reason=exc.code)
+        services.log_refusal(exam, student, ip, exc.code)
         broadcast.student_changed(exam, student)
         return _error(exc.code, exc.message, 409 if exc.code == "elsewhere" else 400)
 
@@ -237,13 +250,17 @@ def write_page(request):
         return redirect("exam_signin")
     if attempt.is_final or services.enforce_deadline(attempt):
         return redirect("exam_done")
+    exam = attempt.exam
     return render(
         request,
         "exams/write.html",
         {
             "attempt": attempt,
-            "exam": attempt.exam,
+            "exam": exam,
             "student": attempt.student,
+            "triggers": services.violation_triggers(exam.college),
+            "rules": services.violation_rules(exam.college.violation_policy),
+            "final_rules": services.violation_rules(exam.college.violation_policy, final_warning=True),
             "agent_url": settings.AXONDESK_AGENT_URL,
             "attest_interval": settings.ATTESTATION_INTERVAL_SECONDS,
         },
@@ -261,6 +278,10 @@ def api_state(request, attempt):
     return JsonResponse(state_payload(attempt))
 
 
+def _not_started(attempt):
+    return _error("not_started", "Your exam has not started yet.", 425, state=state_payload(attempt))
+
+
 @require_GET
 @exam_api
 def api_question(request, attempt, position):
@@ -268,6 +289,8 @@ def api_question(request, attempt, position):
         return _error("final", "This exam has been submitted.", 409, state=state_payload(attempt))
     if attempt.status == Attempt.Status.LOCKED:
         return _error("locked", "Your exam is locked. Ask your invigilator.", 423, state=state_payload(attempt))
+    if not services.is_writing(attempt):
+        return _not_started(attempt)
     try:
         payload = services.question_payload(attempt, position)
     except ExamError as exc:
@@ -286,7 +309,7 @@ def api_answer(request, attempt):
         services.save_answer(attempt, position, choice)
     except ExamError as exc:
         attempt.refresh_from_db()
-        status = {"final": 409, "locked": 423}.get(exc.code, 400)
+        status = {"final": 409, "locked": 423, "not_started": 425}.get(exc.code, 400)
         return _error(exc.code, exc.message, status, state=state_payload(attempt))
     return JsonResponse({"ok": True, "position": position, "choice": choice, "seconds_left": attempt.seconds_left()})
 
@@ -348,9 +371,61 @@ def api_attest(request, attempt):
 def api_submit(request, attempt):
     if attempt.status == Attempt.Status.LOCKED:
         return _error("locked", "Your exam is locked. Ask your invigilator.", 423, state=state_payload(attempt))
+    if not attempt.is_final and not services.is_writing(attempt):
+        return _not_started(attempt)
     services.finalize(attempt, Attempt.SubmitReason.STUDENT)
     attempt.refresh_from_db()
     return JsonResponse({**state_payload(attempt), "next": "/exam/done/"})
+
+
+@require_POST
+@exam_api
+def api_ack(request, attempt):
+    """The pre-exam warning (or the final warning after a recovery) was read and understood."""
+    data = _json_body(request)
+    if data.get("understood") is not True:
+        return _error("not_understood", "Tick \"I have read and understood\" first.")
+    try:
+        services.acknowledge_warning(attempt, ip=client_ip(request))
+    except ExamError as exc:
+        attempt.refresh_from_db()
+        status = {"final": 409, "locked": 423, "too_early": 425}.get(exc.code, 400)
+        return _error(exc.code, exc.message, status, state=state_payload(attempt))
+    attempt.refresh_from_db()
+    return JsonResponse(state_payload(attempt))
+
+
+@require_POST
+def api_recover(request):
+    """A recovery code from the invigilator, typed on the locked or submitted screen."""
+    seat = current_attempt(request)
+    attempt = seat or _proven_attempt(request)
+    if attempt is None:
+        return _error("no_seat", "Sign in again first.", 401)
+    ip = client_ip(request)
+    if not attempt.exam.college.ip_allowed(ip):
+        return _error("network", "Exam requests must come from the college lab network.", 403)
+    key = f"recover:{attempt.pk}"
+    if rate_exceeded(key, settings.RECOVERY_RATE_PER_ATTEMPT):
+        return _error("rate_limited", "Too many attempts. Wait a few minutes and ask your invigilator.", 429)
+    rate_hit(key, settings.RECOVERY_RATE_PER_ATTEMPT)
+    data = _json_body(request)
+    try:
+        services.redeem_recovery_code(attempt, str(data.get("code", ""))[:64], ip=ip)
+    except ExamError as exc:
+        return _error(exc.code, exc.message, 400)
+    attempt.refresh_from_db()
+    # Back to the exam on this browser only if it is the one that held the seat
+    # (same session token); otherwise the student continues on that PC or signs in again.
+    token = (request.session.get(SEAT_TOKENS) or {}).get(str(attempt.exam_id))
+    if seat is None and token and hmac.compare_digest(attempt.session_token_hash, services.hash_token(token)):
+        request.session[SEAT] = {"attempt": attempt.pk, "token": token}
+        seat = attempt
+    if seat is not None:
+        return JsonResponse({"ok": True, "next": "/exam/write/", "state": state_payload(attempt)})
+    return JsonResponse(
+        {"ok": True, "message": "Your exam is reopened. Continue on the PC where you were writing, or ask your invigilator to allow a move to this PC and sign in again."}
+    )
 
 
 def _proven_attempt(request) -> Attempt | None:
@@ -380,7 +455,8 @@ def done_page(request):
     if attempt is None:
         return redirect("exam_signin")
     visible = services.results_visible(attempt.exam)
-    return render(request, "exams/done.html", {"attempt": attempt, "results_visible": visible, "again": again})
+    can_recover = attempt.submit_reason == Attempt.SubmitReason.VIOLATIONS and not services.recovery_block_reason(attempt)
+    return render(request, "exams/done.html", {"attempt": attempt, "results_visible": visible, "again": again, "can_recover": can_recover})
 
 
 def locked_page(request):
@@ -390,7 +466,9 @@ def locked_page(request):
         return redirect("exam_signin")
     if services.enforce_deadline(attempt):
         return redirect("exam_done")
-    return render(request, "exams/locked.html", {"attempt": attempt, "locked": attempt.status == Attempt.Status.LOCKED})
+    locked = attempt.status == Attempt.Status.LOCKED
+    can_recover = locked and not services.recovery_block_reason(attempt)
+    return render(request, "exams/locked.html", {"attempt": attempt, "locked": locked, "can_recover": can_recover})
 
 
 def result_page(request):

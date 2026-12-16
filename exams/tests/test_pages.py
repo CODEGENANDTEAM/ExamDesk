@@ -28,7 +28,7 @@ class PageSmokeTests(ExamDeskTestCase):
             f"/staff/exams/{self.exam.pk}/results/", f"/staff/exams/{self.exam.pk}/students/{self.student.pk}/",
             f"/staff/exams/{self.exam.pk}/students/{self.students[1].pk}/",
             "/staff/questions/", "/staff/questions/new/", f"/staff/questions/{self.questions[0].pk}/", "/staff/questions/import/",
-            "/college/settings/", "/college/staff/", f"/college/staff/{self.faculty.pk}/password/", "/college/audit/",
+            "/college/settings/", "/college/staff/", f"/college/staff/{self.faculty.pk}/password/", "/college/audit/", "/college/audit/students/",
             "/college/classes/", f"/college/classes/{self.group.pk}/", "/college/students/", "/college/students/new/",
             f"/college/students/{self.student.pk}/", "/college/students/import/",
         ]
@@ -49,6 +49,7 @@ class PageSmokeTests(ExamDeskTestCase):
         self.assertCspClean(res.content.decode(), "/exam/write/")
         self.post_json("/exam/api/submit/")
         self.assertEqual(self.client.get("/exam/write/").status_code, 302)
+        self.assertCspClean(self.client.get("/exam/done/").content.decode(), "/exam/done/")
         self.assertEqual(self.client.get("/exam/done/").status_code, 200)
 
     def test_error_pages_render_clean(self):

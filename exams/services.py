@@ -17,7 +17,18 @@ from accounts.models import ViolationPolicy
 from academics.models import Option, Student
 
 from . import broadcast
-from .models import Attempt, AttemptQuestion, Attendance, Exam, SeatOverride, SignInLog, Violation
+from .models import (
+    CODE_ALPHABET,
+    Attempt,
+    AttemptQuestion,
+    Attendance,
+    Exam,
+    RecoveryCode,
+    SeatOverride,
+    SignInLog,
+    StudentEvent,
+    Violation,
+)
 
 
 class ExamError(Exception):
@@ -39,6 +50,99 @@ EXAM_TZ = ZoneInfo("Asia/Kolkata")
 
 def opens_at_text(exam: Exam) -> str:
     return f"{timezone.localtime(exam.starts_at, EXAM_TZ):%d %b %Y, %I:%M %p} IST"
+
+
+# ------------------------------------------------------------------ timeline
+# T0 = exam.starts_at. Sign-in (and attendance) opens at T0 - EXAM_WAITING_ROOM_SECONDS;
+# the mandatory warning screen opens at T0 - EXAM_WARNING_SECONDS; at T0 every
+# attempt created before it starts at once (its started_at *is* T0). A late
+# arrival starts when they sign in. Nobody sees a question before they have
+# acknowledged the warning.
+WAITING, WARNING, LIVE = "waiting", "warning", "live"
+
+
+def signin_opens_at(exam: Exam):
+    return exam.starts_at - timedelta(seconds=settings.EXAM_WAITING_ROOM_SECONDS)
+
+
+def attempt_phase(attempt: Attempt, now=None) -> str:
+    now = now or timezone.now()
+    if now < attempt.started_at - timedelta(seconds=settings.EXAM_WARNING_SECONDS):
+        return WAITING
+    if now < attempt.started_at:
+        return WARNING
+    return LIVE
+
+
+def is_writing(attempt: Attempt, now=None) -> bool:
+    """Questions, answers and counted violations: only after T0 and after the warning was acknowledged."""
+    return attempt.status == Attempt.Status.IN_PROGRESS and attempt.acknowledged and attempt_phase(attempt, now) == LIVE
+
+
+def violation_rules(policy: str, *, final_warning: bool = False) -> list[str]:
+    """What happens on each violation, worded for the student, from the college's actual policy."""
+    if final_warning:
+        return [
+            "Final warning: your exam was recovered once. Any violation now submits your exam immediately.",
+            "This final submit is absolute: it cannot be unlocked or recovered again.",
+        ]
+    if policy == ViolationPolicy.LOCK_LOCK_SUBMIT:
+        return [
+            "1st violation: your exam LOCKS and your invigilator is alerted.",
+            "2nd violation: your exam LOCKS again and your invigilator is alerted.",
+            "3rd violation: your exam is SUBMITTED automatically. This cannot be undone.",
+        ]
+    return [
+        "1st violation: your exam LOCKS and your invigilator is alerted.",
+        "2nd violation: your exam is SUBMITTED automatically. This cannot be undone.",
+    ]
+
+
+VIOLATION_TRIGGERS = [
+    "Leaving full screen",
+    "Switching tabs or windows (Alt+Tab, Windows key, clicking outside the exam)",
+    "Opening developer tools",
+    "Copying, cutting or pasting",
+    "Printing or saving the page, PrintScreen",
+    "A second monitor",
+    "Reloading or closing the page",
+    "Making the window small",
+]
+
+
+def violation_triggers(college) -> list[str]:
+    items = list(VIOLATION_TRIGGERS)
+    if college.requires_attestation:
+        items.append("This PC failing the lab-PC check (AxonDesk)")
+    return items
+
+
+# ------------------------------------------------------------------ student activity
+def log_event(attempt: Attempt | None, kind: str, *, exam: Exam | None = None, student=None, subkind: str = "",
+              detail: str = "", actor=None, ip: str | None = None, at=None) -> StudentEvent:
+    exam = exam or attempt.exam
+    student = student or attempt.student
+    return StudentEvent.objects.create(
+        college_id=exam.college_id, exam=exam, student=student, attempt=attempt, kind=kind, subkind=(subkind or "")[:32],
+        detail=(detail or "")[:300], actor=actor if getattr(actor, "pk", None) else None, ip=ip, created_at=at or timezone.now(),
+    )
+
+
+REFUSAL_TEXT = {
+    "bad_student_id": "wrong student ID",
+    "elsewhere": "already signed in on another PC or browser",
+    "submitted": "already submitted",
+    "ended": "exam closed",
+    "not_open": "exam not open yet",
+}
+
+
+def log_refusal(exam: Exam, student, ip: str | None, reason: str) -> None:
+    """A refused sign-in: shown on the monitor (SignInLog) and in the student activity log."""
+    SignInLog.objects.create(exam=exam, student=student, ip=ip, reason=reason[:64])
+    if student is not None:
+        text = REFUSAL_TEXT.get(reason) or ("lab PC not verified" if reason.startswith("device_unverified") else reason)
+        log_event(None, StudentEvent.Kind.SIGNIN_REFUSED, exam=exam, student=student, subkind=reason, detail=text, ip=ip)
 
 
 def hash_token(token: str) -> str:
@@ -95,8 +199,9 @@ def draw_questions(exam: Exam, seed: int) -> list[tuple[int, list[int]]]:
 
 def create_attempt(exam: Exam, student: Student, *, token_hash: str, ip: str | None) -> Attempt:
     seed = secrets.randbits(62)
-    now = timezone.now()
-    attempt = Attempt(exam=exam, student=student, seed=seed, started_at=now, session_token_hash=token_hash, signin_ip=ip)
+    # Signed in before T0: the clock starts at T0, the same moment for everyone waiting.
+    started = max(timezone.now(), exam.starts_at)
+    attempt = Attempt(exam=exam, student=student, seed=seed, started_at=started, session_token_hash=token_hash, signin_ip=ip)
     attempt.deadline = attempt.compute_deadline()
     drawn = draw_questions(exam, seed)
     attempt.total = len(drawn)
@@ -128,7 +233,7 @@ def resolve_signin(*, code: str, roll_no: str, student_id: str, ip: str | None) 
     if student.student_id:
         given = (student_id or "").strip().upper().encode()
         if not hmac.compare_digest(given, student.student_id.strip().upper().encode()):
-            SignInLog.objects.create(exam=exam, student=student, ip=ip, reason="bad_student_id")
+            log_refusal(exam, student, ip, "bad_student_id")
             raise ExamError("invalid", GENERIC_SIGNIN_ERROR)
     return exam, student
 
@@ -140,8 +245,9 @@ def check_exam_window(exam: Exam, attempt: Attempt | None):
         return
     if exam.status != Exam.Status.PUBLISHED or now >= exam.ends_at:
         raise ExamError("ended", "This exam has closed.")
-    if now < exam.starts_at:
-        raise ExamError("not_open", f"This exam opens at {opens_at_text(exam)}.")
+    if now < signin_opens_at(exam):
+        minutes = settings.EXAM_WAITING_ROOM_SECONDS // 60
+        raise ExamError("not_open", f"This exam opens at {opens_at_text(exam)}. Sign-in opens {minutes} minutes before the start.")
 
 
 def signin_state(exam: Exam, student: Student, token: str | None) -> tuple[str, Attempt | None]:
@@ -216,6 +322,11 @@ def admit(exam: Exam, student: Student, *, token: str, ip: str | None, device: d
             attempt=attempt, kind=kind, ip=ip, pc_host=attempt.pc_host if device else "", pc_device_id=attempt.pc_device_id if device else ""
         )
         SignInLog.objects.create(exam=exam, student=student, ip=ip, accepted=True, reason=kind)
+        where = f" on {attempt.pc_host}" if device and attempt.pc_host else ""
+        late = " (late arrival: the exam had started)" if kind == Attendance.Kind.START and timezone.now() > exam.starts_at else ""
+        log_event(attempt, StudentEvent.Kind.SIGNIN, subkind=kind, detail=f"{Attendance.Kind(kind).label}{where}{late}", ip=ip)
+        if attempt_phase(attempt) == WAITING and not attempt.events.filter(kind=StudentEvent.Kind.WAITING_ROOM).exists():
+            log_event(attempt, StudentEvent.Kind.WAITING_ROOM, detail="waiting for the start", ip=ip)
     broadcast.attempt_changed(attempt)
     return attempt, kind
 
@@ -232,10 +343,16 @@ def grade(attempt: Attempt) -> int:
     return attempt.items.filter(selected__is_correct=True).count()
 
 
-def finalize(attempt: Attempt, reason: str) -> Attempt:
-    """Irreversible final submit + grading. Idempotent."""
+SUBMIT_EVENT = {
+    Attempt.SubmitReason.VIOLATIONS: StudentEvent.Kind.AUTO_SUBMIT,
+    Attempt.SubmitReason.FINAL_WARNING: StudentEvent.Kind.FINAL_SUBMIT,
+}
+
+
+def finalize(attempt: Attempt, reason: str, *, actor=None) -> Attempt:
+    """Final submit + grading. Idempotent. Only a recovery code (once, for violations) can reopen it."""
     with transaction.atomic():
-        locked = Attempt.objects.select_for_update().get(pk=attempt.pk)
+        locked = Attempt.objects.select_for_update().select_related("exam", "student").get(pk=attempt.pk)
         if locked.is_final:
             attempt.refresh_from_db()
             return attempt
@@ -244,6 +361,11 @@ def finalize(attempt: Attempt, reason: str) -> Attempt:
         locked.submit_reason = reason
         locked.score = grade(locked)
         locked.save(update_fields=["status", "submitted_at", "submit_reason", "score"])
+        left = max(0, int((locked.deadline - locked.submitted_at).total_seconds()))
+        log_event(
+            locked, SUBMIT_EVENT.get(reason, StudentEvent.Kind.SUBMITTED), subkind=reason,
+            detail=f"{locked.get_submit_reason_display()}; {left // 60} min {left % 60} s were left", actor=actor,
+        )
     attempt.refresh_from_db()
     broadcast.attempt_changed(attempt)
     return attempt
@@ -295,6 +417,7 @@ def close_exam(exam: Exam) -> int:
 def save_answer(attempt: Attempt, position: int, choice: int | None) -> AttemptQuestion:
     if enforce_deadline(attempt):
         raise ExamError("final", "This exam has been submitted.")
+    now = timezone.now()
     with transaction.atomic():
         # Re-read under the row lock: a submit, lock or time-up committed by a
         # parallel request after this request loaded the attempt must win.
@@ -305,6 +428,8 @@ def save_answer(attempt: Attempt, position: int, choice: int | None) -> AttemptQ
             final = False
             if current.status == Attempt.Status.LOCKED:
                 raise ExamError("locked", "Your exam is locked. Ask your invigilator.")
+            if not is_writing(current, now):
+                raise ExamError("not_started", "Your exam has not started yet.")
             item = current.items.filter(position=position).first()
             if item is None:
                 raise ExamError("bad_position", "No such question.")
@@ -380,18 +505,25 @@ def record_violation(attempt: Attempt, kind: str, detail: str = "") -> Violation
     now = timezone.now()
     submitted = False
     with transaction.atomic():
-        locked = Attempt.objects.select_for_update().select_related("exam__college").get(pk=attempt.pk)
+        locked = Attempt.objects.select_for_update().select_related("exam__college", "student").get(pk=attempt.pk)
         if locked.is_final:
             return None
         last = locked.violations.filter(counted=True).order_by("-created_at").first()
-        if last is not None and now - last.created_at < timedelta(seconds=settings.VIOLATION_DEDUPE_SECONDS):
+        if locked.status == Attempt.Status.IN_PROGRESS and not is_writing(locked, now):
+            # Waiting room, warning screen, or not yet acknowledged: recorded, never counted.
+            violation = Violation.objects.create(attempt=locked, kind=kind, detail=detail, counted=False, action=Violation.Action.PRE_EXAM, created_at=now)
+        elif last is not None and now - last.created_at < timedelta(seconds=settings.VIOLATION_DEDUPE_SECONDS):
             violation = Violation.objects.create(attempt=locked, kind=kind, detail=detail, counted=False, action=Violation.Action.DUPLICATE, created_at=now)
         elif locked.status == Attempt.Status.LOCKED:
             # Already locked: the invigilator sees it before deciding to unlock.
             violation = Violation.objects.create(attempt=locked, kind=kind, detail=detail, counted=False, action=Violation.Action.WHILE_LOCKED, created_at=now)
         else:
             locked.violation_count += 1
-            if locked.violation_count >= violation_limit(locked.exam.college.violation_policy):
+            if locked.recovered:
+                # Final warning after a recovery: the next violation is an absolute final submit.
+                action = Violation.Action.SUBMITTED
+                submitted = True
+            elif locked.violation_count >= violation_limit(locked.exam.college.violation_policy):
                 action = Violation.Action.SUBMITTED
                 submitted = True
             else:
@@ -399,8 +531,15 @@ def record_violation(attempt: Attempt, kind: str, detail: str = "") -> Violation
                 locked.status = Attempt.Status.LOCKED
             locked.save(update_fields=["violation_count", "status"])
             violation = Violation.objects.create(attempt=locked, kind=kind, detail=detail, counted=True, action=action, created_at=now)
+        log_event(
+            locked, StudentEvent.Kind.VIOLATION, subkind=kind,
+            detail=f"{violation.get_kind_display()}{': ' + detail if detail else ''} - {violation.get_action_display()}", at=now,
+        )
+        if violation.action == Violation.Action.LOCKED:
+            log_event(locked, StudentEvent.Kind.LOCKED, subkind=kind, detail=f"violation {locked.violation_count}: {violation.get_kind_display()}", at=now)
+        final_warning = locked.recovered
     if submitted:
-        finalize(attempt, Attempt.SubmitReason.VIOLATIONS)
+        finalize(attempt, Attempt.SubmitReason.FINAL_WARNING if final_warning else Attempt.SubmitReason.VIOLATIONS)
     attempt.refresh_from_db()
     broadcast.attempt_changed(attempt)
     if violation.action in (Violation.Action.LOCKED, Violation.Action.SUBMITTED):
@@ -417,6 +556,8 @@ def enforce_attestation(attempt: Attempt, now=None) -> Violation | None:
     college = attempt.exam.college
     if attempt.is_final or attempt.status != Attempt.Status.IN_PROGRESS or not college.requires_attestation:
         return None
+    if attempt_phase(attempt, now) != LIVE:
+        return None
     override = override_for(attempt.exam, attempt.student)
     if override is not None and override.allow_unverified:
         return None
@@ -431,13 +572,15 @@ def enforce_attestation(attempt: Attempt, now=None) -> Violation | None:
 
 
 # ------------------------------------------------------------------ faculty actions
-def unlock(attempt: Attempt) -> Attempt:
+def unlock(attempt: Attempt, actor=None) -> Attempt:
     with transaction.atomic():
-        locked = Attempt.objects.select_for_update().get(pk=attempt.pk)
+        locked = Attempt.objects.select_for_update().select_related("exam", "student").get(pk=attempt.pk)
         if locked.status != Attempt.Status.LOCKED:
             raise ExamError("not_locked", "This attempt is not locked.")
         locked.status = Attempt.Status.IN_PROGRESS
         locked.save(update_fields=["status"])
+        who = getattr(actor, "username", "") or "an invigilator"
+        log_event(locked, StudentEvent.Kind.UNLOCKED, detail=f"unlocked by {who}", actor=actor)
     attempt.refresh_from_db()
     broadcast.attempt_changed(attempt)
     return attempt
@@ -466,6 +609,182 @@ def set_override(exam: Exam, student: Student, **flags) -> SeatOverride:
     return override
 
 
+# ------------------------------------------------------------------ warning acknowledgement
+def acknowledge_warning(attempt: Attempt, ip: str | None = None) -> Attempt:
+    """The student ticked "I have read and understood" (the final warning after a recovery)."""
+    now = timezone.now()
+    logged = False
+    with transaction.atomic():
+        locked = Attempt.objects.select_for_update().select_related("exam", "student").get(pk=attempt.pk)
+        if locked.is_final:
+            raise ExamError("final", "This exam has been submitted.")
+        if locked.status == Attempt.Status.LOCKED:
+            raise ExamError("locked", "Your exam is locked. Ask your invigilator.")
+        if attempt_phase(locked, now) == WAITING:
+            raise ExamError("too_early", "The warning opens 1 minute before the start.")
+        clock = int((now - locked.started_at).total_seconds())
+        if locked.recovered:
+            if locked.final_warning_ack_at is None:
+                locked.final_warning_ack_at = now
+                locked.save(update_fields=["final_warning_ack_at"])
+                log_event(locked, StudentEvent.Kind.FINAL_WARNING_ACK, detail="any violation now submits the exam", ip=ip, at=now)
+                logged = True
+        elif locked.warning_ack_at is None:
+            locked.warning_ack_at = now
+            locked.warning_ack_late = clock > 0
+            locked.save(update_fields=["warning_ack_at", "warning_ack_late"])
+            if locked.warning_ack_late:
+                log_event(locked, StudentEvent.Kind.WARNING_ACK_LATE, detail=f"{clock} s after their clock started", ip=ip, at=now)
+            else:
+                log_event(locked, StudentEvent.Kind.WARNING_ACK, detail=f"{-clock} s before the start", ip=ip, at=now)
+            logged = True
+    attempt.refresh_from_db()
+    if logged:
+        broadcast.attempt_changed(attempt)
+    return attempt
+
+
+# ------------------------------------------------------------------ recovery codes
+# Faculty may reopen ONE attempt that was locked, or auto-submitted for violations,
+# with a short one-time code. After a recovery the attempt is on final warning:
+# the next counted violation is an absolute final submit (no unlock, no second code).
+RECOVERY_INVALID = "That code is not valid or has expired. Check it with your invigilator."
+RECOVERY_EXHAUSTED = "Too many wrong codes: this code no longer works. Ask your invigilator for a new one."
+
+
+def _recovery_hash(attempt_id: int, code: str) -> str:
+    key = settings.SECRET_KEY.encode("utf-8")
+    return hmac.new(key, f"examdesk-recovery:{attempt_id}:{code}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def normalise_recovery_code(text: str) -> str:
+    return "".join(ch for ch in str(text or "").upper() if ch.isalnum())[:32]
+
+
+def _resume_plan(attempt: Attempt, now) -> tuple[int, object]:
+    """(paused_seconds, deadline) if the attempt were reopened now.
+
+    An auto-submitted attempt gets back the time it had left at submission
+    (the gap since the submit is added to its clock), capped by the exam end.
+    A locked attempt's clock kept running, as it does for any lock.
+    """
+    paused = attempt.paused_seconds
+    if attempt.status == Attempt.Status.SUBMITTED and attempt.submitted_at:
+        paused += max(0, int((now - attempt.submitted_at).total_seconds()))
+    own = attempt.started_at + timedelta(minutes=attempt.exam.duration_minutes, seconds=paused)
+    deadline = min(own, attempt.exam.ends_at) + timedelta(seconds=attempt.extra_seconds)
+    return paused, deadline
+
+
+def recovery_block_reason(attempt: Attempt | None, now=None) -> str:
+    """Why a recovery code cannot be issued / used for this attempt ("" when it can)."""
+    if attempt is None:
+        return "The student has not signed in."
+    now = now or timezone.now()
+    if attempt.recovered:
+        if attempt.is_final:
+            return "Final submit after a recovery is absolute: it cannot be reopened."
+        return "Already recovered once: the student is on final warning."
+    exam = attempt.exam
+    if exam.status == Exam.Status.CLOSED or exam.results_published:
+        return "The exam is closed."
+    if attempt.status == Attempt.Status.LOCKED:
+        return ""
+    if attempt.status == Attempt.Status.SUBMITTED and attempt.submit_reason == Attempt.SubmitReason.VIOLATIONS:
+        _, deadline = _resume_plan(attempt, now)
+        if deadline - now < timedelta(seconds=30):
+            return "No exam time is left to resume."
+        return ""
+    return "Only a locked attempt, or one auto-submitted for violations, can be recovered."
+
+
+def active_recovery_code(attempt: Attempt, now=None) -> RecoveryCode | None:
+    now = now or timezone.now()
+    return attempt.recovery_codes.filter(used_at__isnull=True, invalidated_at__isnull=True, expires_at__gt=now).first()
+
+
+def issue_recovery_code(attempt: Attempt, *, actor, reason: str) -> tuple[str, RecoveryCode]:
+    """Create a one-time code for this attempt. Returns the plain code (shown once) and the record."""
+    reason = " ".join((reason or "").split())
+    if len(reason) < 3:
+        raise ExamError("reason_required", "Enter the reason for the recovery.")
+    enforce_deadline(attempt)
+    now = timezone.now()
+    with transaction.atomic():
+        locked = Attempt.objects.select_for_update().select_related("exam").get(pk=attempt.pk)
+        block = recovery_block_reason(locked, now)
+        if block:
+            raise ExamError("not_recoverable", block)
+        # One live code per attempt: a new code replaces any earlier unused one.
+        locked.recovery_codes.filter(used_at__isnull=True, invalidated_at__isnull=True).update(invalidated_at=now)
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(settings.RECOVERY_CODE_LENGTH))
+        record = RecoveryCode.objects.create(
+            attempt=locked, code_hash=_recovery_hash(locked.pk, code), issued_by=actor, reason=reason[:500],
+            created_at=now, expires_at=now + timedelta(seconds=settings.RECOVERY_CODE_TTL_SECONDS),
+        )
+    broadcast.attempt_changed(attempt)
+    return code, record
+
+
+def redeem_recovery_code(attempt: Attempt, code: str, *, ip: str | None = None) -> Attempt:
+    """Check a student's code (constant-time) and reopen the attempt. Raises ExamError when refused."""
+    code = normalise_recovery_code(code)
+    now = timezone.now()
+    outcome = "invalid"
+    with transaction.atomic():
+        locked = Attempt.objects.select_for_update().select_related("exam", "student").get(pk=attempt.pk)
+        record = locked.recovery_codes.select_for_update().filter(
+            used_at__isnull=True, invalidated_at__isnull=True, expires_at__gt=now
+        ).first()
+        if record is not None and not recovery_block_reason(locked, now):
+            if not hmac.compare_digest(_recovery_hash(locked.pk, code), record.code_hash):
+                record.failed_tries += 1
+                outcome = "wrong"
+                if record.failed_tries >= settings.RECOVERY_CODE_MAX_TRIES:
+                    record.invalidated_at = now
+                    outcome = "exhausted"
+                record.save(update_fields=["failed_tries", "invalidated_at"])
+                log_event(
+                    locked, StudentEvent.Kind.RECOVERY_FAILED, ip=ip, at=now,
+                    detail=f"wrong code ({record.failed_tries} of {settings.RECOVERY_CODE_MAX_TRIES})"
+                    + ("; code invalidated" if outcome == "exhausted" else ""),
+                )
+            else:
+                was_submitted = locked.status == Attempt.Status.SUBMITTED
+                record.used_at = now
+                record.save(update_fields=["used_at"])
+                paused, _ = _resume_plan(locked, now)
+                locked.paused_seconds = paused
+                locked.status = Attempt.Status.IN_PROGRESS
+                locked.submitted_at = None
+                locked.submit_reason = ""
+                locked.score = None
+                locked.recovered = True
+                locked.recovered_at = now
+                locked.recovered_by = record.issued_by
+                locked.final_warning_ack_at = None
+                if was_submitted:
+                    locked.page_loads = 0  # the exam page is opened again from the submitted screen
+                locked.deadline = locked.compute_deadline()
+                locked.save()
+                left = locked.seconds_left(now)
+                who = getattr(record.issued_by, "username", "") or "an invigilator"
+                log_event(
+                    locked, StudentEvent.Kind.RECOVERY_USED, actor=record.issued_by, ip=ip, at=now,
+                    detail=("reopened after auto-submit" if was_submitted else "unlocked")
+                    + f"; code from {who}; {left // 60} min {left % 60} s left; final warning",
+                )
+                outcome = "ok"
+    if outcome == "exhausted":
+        raise ExamError("exhausted", RECOVERY_EXHAUSTED)
+    if outcome != "ok":
+        raise ExamError("invalid_code", RECOVERY_INVALID)
+    attempt.refresh_from_db()
+    broadcast.attempt_changed(attempt)
+    broadcast.alert(attempt, f"{attempt.student.roll_no} {attempt.student.name}: recovery code used - exam reopened on final warning")
+    return attempt
+
+
 # ------------------------------------------------------------------ monitor
 def monitor_rows(exam: Exam) -> list[dict]:
     now = timezone.now()
@@ -479,6 +798,11 @@ def monitor_rows(exam: Exam) -> list[dict]:
     for v in Violation.objects.filter(attempt__exam=exam).order_by("attempt_id", "-created_at"):
         latest.setdefault(v.attempt_id, v)
     overrides = {o.student_id: o for o in exam.overrides.all()}
+    codes = {}
+    for rc in RecoveryCode.objects.filter(
+        attempt__exam=exam, used_at__isnull=True, invalidated_at__isnull=True, expires_at__gt=now
+    ).order_by("-created_at"):
+        codes.setdefault(rc.attempt_id, rc)
     refusals = {}
     for log in SignInLog.objects.filter(exam=exam, accepted=False).order_by("-created_at"):
         refusals.setdefault(log.student_id, log)
@@ -488,7 +812,10 @@ def monitor_rows(exam: Exam) -> list[dict]:
     rows = []
     for student in sorted(students.values(), key=lambda s: s.roll_no):
         rows.append(
-            row_for(exam, student, attempts.get(student.id), latest=latest, override=overrides.get(student.id), refusal=refusals.get(student.id), now=now)
+            row_for(
+                exam, student, attempts.get(student.id), latest=latest, override=overrides.get(student.id),
+                refusal=refusals.get(student.id), now=now, codes=codes,
+            )
         )
     return rows
 
@@ -496,7 +823,20 @@ def monitor_rows(exam: Exam) -> list[dict]:
 _UNSET = object()
 
 
-def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSET, now=None, answered=None) -> dict:
+# Monitor states before the exam runs (attempt.status stays in_progress underneath).
+PRE_START_STATES = ("waiting", "ready", "warning")
+
+
+def display_status(attempt: Attempt, now=None) -> str:
+    if attempt.status != Attempt.Status.IN_PROGRESS:
+        return attempt.status
+    phase = attempt_phase(attempt, now)
+    if not attempt.acknowledged:
+        return "waiting" if phase == WAITING else "warning"
+    return "ready" if phase != LIVE else attempt.status
+
+
+def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSET, now=None, answered=None, codes=None) -> dict:
     now = now or timezone.now()
     if refusal is _UNSET:
         refusal = SignInLog.objects.filter(exam=exam, student=student, accepted=False).order_by("-created_at").first()
@@ -504,7 +844,7 @@ def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSE
     if attempt is None:
         status = "absent" if exam.has_ended else "not_started"
     else:
-        status = attempt.status
+        status = display_status(attempt, now)
     row = {
         "student": student.id,
         "roll_no": student.roll_no,
@@ -527,6 +867,13 @@ def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSE
         "allow_move": bool(override and override.allow_move),
         "last_seen": None,
         "silent": False,
+        "starts_at": None,
+        "starts_in": 0,
+        "warning_ack_at": None,
+        "warning_ack_late": False,
+        "recovered": False,
+        "final_warning": False,
+        "recovery": None,
         "refusal": refusal.reason if refusal is not None and (attempt is None or refusal.created_at > attempt.started_at) else "",
     }
     if attempt is not None:
@@ -554,6 +901,22 @@ def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSE
             # The exam page polls every 15 s even when idle; a browser quiet for
             # much longer than that has been closed, blocked or tampered with.
             silent=not attempt.is_final
-            and now - (attempt.last_seen_at or attempt.started_at) > timedelta(seconds=settings.SILENT_BROWSER_SECONDS),
+            and now - (attempt.last_seen_at or min(now, attempt.started_at)) > timedelta(seconds=settings.SILENT_BROWSER_SECONDS),
+            starts_at=attempt.started_at.isoformat(),
+            starts_in=max(0, int((attempt.started_at - now).total_seconds())),
+            warning_ack_at=timezone.localtime(attempt.warning_ack_at).strftime("%H:%M:%S") if attempt.warning_ack_at else None,
+            warning_ack_late=attempt.warning_ack_late,
+            recovered=attempt.recovered,
+            final_warning=attempt.recovered and not attempt.is_final,
         )
+        # Recovery code button: offered for locked / violation-submitted attempts, or shown
+        # disabled with the reason once a recovery was used.
+        if attempt.status == Attempt.Status.LOCKED or attempt.recovered or attempt.submit_reason == Attempt.SubmitReason.VIOLATIONS:
+            pending = (codes or {}).get(attempt.id) if codes is not None else active_recovery_code(attempt, now)
+            block = recovery_block_reason(attempt, now)
+            row["recovery"] = {
+                "available": not block,
+                "reason": block,
+                "pending_until": timezone.localtime(pending.expires_at).strftime("%H:%M") if pending and not block else None,
+            }
     return row

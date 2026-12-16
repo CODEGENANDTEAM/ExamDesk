@@ -79,6 +79,14 @@ def audit(request_or_none, action: str, *, college=None, target: str = "", actor
     return entry
 
 
+def csv_safe(value) -> str:
+    """Stop spreadsheet formula injection from student names, roll numbers, PC names or free text."""
+    text = "" if value is None else str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
 def staff_required(view):
     """Faculty or college admin; attaches request.college."""
 

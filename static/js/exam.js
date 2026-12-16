@@ -18,8 +18,14 @@
   var LETTERS = "ABCDEF";
 
   var $ = function (id) { return document.getElementById(id); };
-  var state = { status: "in_progress", total: 0, answered: {}, current: 1, deadline: 0, attestation: false };
-  var armed = false;      // integrity checks start once the student entered full screen
+  var state = {
+    status: "in_progress", total: 0, answered: {}, current: 1, deadline: 0, attestation: false,
+    phase: "", startAt: 0, warnAt: 0, ack: false, finalWarning: false, canRecover: false, deviceVerified: false
+  };
+  var booted = false;     // first state received
+  var connOk = false;
+  var boundaryPending = false;
+  var armed = false;      // integrity checks start once the student acknowledged the warning and entered full screen
   var finished = false;
   var question = null;
   var pending = loadQueue();
@@ -53,11 +59,22 @@
   }
 
   // ------------------------------------------------------------------ state
+  // The server decides the phase (waiting room, warning, live); the page only
+  // counts down between polls and asks again at each boundary.
   function applyState(s) {
     if (!s || s._status === 401) { return signedOut(s && s.message); }
     if (s.state) s = s.state;
     if (s.status === undefined) return;
+    connOk = true;
+    booted = true;
     if (typeof s.seconds_left === "number") state.deadline = Date.now() + s.seconds_left * 1000;
+    if (typeof s.starts_in === "number") state.startAt = Date.now() + s.starts_in * 1000;
+    if (typeof s.warning_in === "number") state.warnAt = Date.now() + s.warning_in * 1000;
+    if (s.phase) state.phase = s.phase;
+    state.ack = !!s.acknowledged;
+    state.finalWarning = !!s.final_warning;
+    state.canRecover = !!s.can_recover;
+    state.deviceVerified = !!s.device_verified;
     if (typeof s.total === "number" && s.total !== state.total) { state.total = s.total; buildNav(); }
     if (Array.isArray(s.answered) && s.status !== "submitted") {
       state.answered = {};
@@ -66,23 +83,76 @@
       paintNav();
     }
     state.attestation = !!s.attestation;
-    var was = state.status;
     state.status = s.status;
     if (s.status === "submitted") return finish(s.submit_reason);
-    var locked = s.status === "locked";
+    if (s.status === "locked") {
+      $("locked-count").textContent = state.finalWarning ? "" :
+        "Violations: " + s.violations + " of " + s.violation_limit + " (the last one submits the exam)";
+    }
+    render();
+  }
+
+  var SCREENS = ["ov-boot", "ov-waiting", "ov-warning", "ov-ready", "ov-start"];
+  function show(id) {
+    SCREENS.forEach(function (x) { $(x).hidden = x !== id; });
+  }
+
+  function render() {
+    if (finished) return;
+    $("final-banner").hidden = !state.finalWarning;
+    var locked = state.status === "locked";
     $("ov-locked").hidden = !locked;
-    if (locked) {
-      $("locked-count").textContent = "Violations: " + s.violations + " of " + s.violation_limit + " (the last one submits the exam)";
+    $("locked-recover").hidden = !(locked && state.canRecover);
+    if (locked) { show(null); return; }
+    if (!booted) { show("ov-boot"); return; }
+    if (!state.ack) {
+      if (state.phase === "waiting") { show("ov-waiting"); updateChecks(); }
+      else {
+        show("ov-warning");
+        document.querySelectorAll("#ov-warning [data-final]").forEach(function (e) { e.hidden = !state.finalWarning; });
+        document.querySelectorAll("#ov-warning [data-normal]").forEach(function (e) { e.hidden = state.finalWarning; });
+        $("ov-warning").classList.toggle("final", state.finalWarning);
+      }
+      $("ov-fullscreen").hidden = true;
+      return;
     }
-    if (was === "locked" && !locked && armed) {
-      // Unlocked by the invigilator: the student must be back in full screen first.
-      if (!document.fullscreenElement) $("ov-fullscreen").hidden = false;
-      if (!question) loadQuestion(state.current);
-    }
+    if (!armed) { show("ov-start"); return; }
+    if (state.phase !== "live") { show("ov-ready"); }
+    else { show(null); if (!question) loadQuestion(state.current); }
+    // Acknowledged and armed: the exam (or the ready screen) needs full screen.
+    $("ov-fullscreen").hidden = !!document.fullscreenElement;
+  }
+
+  function mark(id, ok, text) {
+    var li = $(id);
+    li.textContent = text;
+    li.classList.toggle("ok", ok === true);
+    li.classList.toggle("bad", ok === false);
+  }
+  function updateChecks() {
+    mark("chk-conn", connOk, connOk ? "Connection: ready" : "Connection: offline, retrying");
+    var fsOk = !!(document.fullscreenEnabled && document.documentElement.requestFullscreen);
+    mark("chk-fs", fsOk, fsOk ? "Full screen: ready" : "Full screen: not available in this browser. Tell your invigilator.");
+    var extended = window.screen && window.screen.isExtended === true;
+    mark("chk-mon", !extended, extended ? "Single monitor: a second monitor is connected. Disconnect it." : "Single monitor: ready");
+    $("chk-pc").hidden = !state.attestation;
+    if (state.attestation) mark("chk-pc", state.deviceVerified, state.deviceVerified ? "Lab PC: verified" : "Lab PC: not verified yet");
+  }
+
+  // At a phase boundary, ask the server (spread over a moment so a lab does not hit it at once).
+  function boundary() {
+    if (boundaryPending) return;
+    boundaryPending = true;
+    setTimeout(function () {
+      refreshState(false).then(function () { boundaryPending = false; }, function () { boundaryPending = false; });
+    }, 150 + Math.random() * 700);
   }
 
   function refreshState(boot) {
     return api("GET", "/exam/api/state/" + (boot ? "?boot=1" : "")).then(applyState).catch(function () {
+      connOk = false;
+      if (!booted) $("ov-boot").firstElementChild.textContent = "Cannot reach ExamDesk. Retrying…";
+      else if (state.phase === "waiting" && !state.ack) updateChecks();
       setSaveState("Offline: retrying…", true);
     });
   }
@@ -98,7 +168,7 @@
     finished = true;
     $("ov-locked").hidden = true;
     $("ov-fullscreen").hidden = true;
-    $("ov-start").hidden = true;
+    show(null);
     $("done-reason").textContent = (reason ? reason + ". " : "") + "Your answers have been recorded. You may leave when your invigilator says so.";
     $("ov-done").hidden = false;
     try { localStorage.removeItem(QUEUE_KEY); } catch (e) { /* ignore */ }
@@ -201,7 +271,7 @@
     paintNav();
     api("GET", "/exam/api/q/" + pos + "/").then(function (res) {
       if (res._status === 401) return signedOut(res.message);
-      if (!res.ok) return applyState(res);
+      if (!res.ok) { question = null; return applyState(res); }
       question = res.question;
       if (Object.prototype.hasOwnProperty.call(pending, String(pos))) question.selected = pending[pos];
       if (typeof res.seconds_left === "number") state.deadline = Date.now() + res.seconds_left * 1000;
@@ -257,8 +327,32 @@
   window.addEventListener("online", flush);
 
   // ------------------------------------------------------------------ timer
+  function clock(sec) {
+    sec = Math.max(0, Math.round(sec));
+    var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (s < 10 ? "0" : "") + s;
+  }
+  function tickTimeline() {
+    var now = Date.now();
+    if (!booted || state.status !== "in_progress") return;
+    var toStart = (state.startAt - now) / 1000;
+    if (!state.ack && state.phase === "waiting") {
+      $("wait-countdown").textContent = clock(toStart);
+      if (now >= state.warnAt) boundary();
+    } else if (!state.ack) {
+      $("warn-clock").textContent = toStart > 0
+        ? "Exam starts in " + clock(toStart)
+        : "Your exam time is running: " + clock((state.deadline - now) / 1000) + " left";
+      if (state.phase === "warning" && toStart <= 0) boundary();
+    } else if (state.phase !== "live") {
+      $("ready-countdown").textContent = clock(toStart);
+      if (toStart <= 0) boundary();
+    }
+  }
+
   function tick() {
     if (finished) return;
+    tickTimeline();
     var left = Math.max(0, Math.round((state.deadline - Date.now()) / 1000));
     var m = Math.floor(left / 60), s = left % 60;
     var t = $("timer");
@@ -298,7 +392,7 @@
   document.addEventListener("fullscreenchange", function () {
     if (!armed || finished) return;
     if (!document.fullscreenElement) {
-      $("ov-fullscreen").hidden = false;
+      if (state.ack && state.status === "in_progress") $("ov-fullscreen").hidden = false;
       if (state.status === "in_progress") report("fullscreen_exit", "left full screen");
     } else {
       $("ov-fullscreen").hidden = true;
@@ -444,28 +538,72 @@
       if (!document.fullscreenElement) throw new Error("not in full screen");
     });
   }
+  function arm() {
+    armed = true;
+    checkMonitors();
+    checkWindow();
+    flush();
+    render();
+  }
+  var SECOND_MONITOR = "A second monitor is connected. Disconnect it (or ask your invigilator), then try again.";
+  var NO_FULLSCREEN = "This browser refused full screen. Use the lab browser, or ask your invigilator.";
+
+  // Mandatory warning: tick the box, enter full screen, the server records the acknowledgement.
+  $("ack-box").addEventListener("change", function () { $("ack-btn").disabled = !$("ack-box").checked; });
+  $("ack-btn").addEventListener("click", function () {
+    var btn = $("ack-btn");
+    if (!$("ack-box").checked || btn.disabled) return;
+    if (window.screen && window.screen.isExtended === true) { $("ack-msg").textContent = SECOND_MONITOR; return; }
+    $("ack-msg").textContent = "";
+    btn.disabled = true;
+    enterFullscreen().then(function () {
+      return api("POST", "/exam/api/ack/", { understood: true }).catch(function () { throw new Error("offline"); }).then(function (res) {
+        btn.disabled = false;
+        if (res._status === 401) return signedOut(res.message);
+        if (!res.ok) { $("ack-msg").textContent = res.message || "Not recorded. Try again."; return applyState(res); }
+        $("ack-box").checked = false;
+        btn.disabled = true;
+        applyState(res);
+        arm();
+      });
+    }).catch(function (e) {
+      btn.disabled = false;
+      $("ack-msg").textContent = e && e.message === "offline" ? "Offline: try again." : NO_FULLSCREEN;
+    });
+  });
+
+  // Reloaded after acknowledging: back into full screen (a reload is itself recorded by the server).
   $("start-btn").addEventListener("click", function () {
     if (window.screen && window.screen.isExtended === true) {
       // Refuse to start rather than count it: the student can unplug the second screen first.
-      $("start-msg").textContent = "A second monitor is connected. Disconnect it (or ask your invigilator), then try again.";
+      $("start-msg").textContent = SECOND_MONITOR;
       return;
     }
-    enterFullscreen().then(function () {
-      $("ov-start").hidden = true;
-      armed = true;
-      checkMonitors();
-      checkWindow();
-      loadQuestion(state.current);
-      flush();
-    }).catch(function () {
-      $("start-msg").textContent = "This browser refused full screen. Use the lab browser, or ask your invigilator.";
-    });
+    enterFullscreen().then(arm).catch(function () { $("start-msg").textContent = NO_FULLSCREEN; });
+  });
+
+  // Recovery code from the invigilator, on the lock screen.
+  $("locked-recover").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var input = $("recover-code"), btn = $("locked-recover").querySelector("button");
+    var code = input.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+    if (!code) { $("recover-msg").textContent = "Enter the code your invigilator gave you."; return; }
+    btn.disabled = true;
+    api("POST", "/exam/api/recover/", { code: code }).then(function (res) {
+      btn.disabled = false;
+      if (!res.ok) { $("recover-msg").textContent = res.message || "That code did not work."; return; }
+      input.value = "";
+      $("recover-msg").textContent = "";
+      question = null;
+      applyState(res.state);
+    }).catch(function () { btn.disabled = false; $("recover-msg").textContent = "Offline: try again."; });
   });
   $("refs-btn").addEventListener("click", function () {
     enterFullscreen().then(function () { $("ov-fullscreen").hidden = true; }).catch(function () {});
   });
 
   paintWatermark();
+  render();
   refreshState(true).then(function () {
     var firstOpen = 1;
     for (var i = 1; i <= state.total; i++) { if (!state.answered[i]) { firstOpen = i; break; } }
@@ -476,7 +614,8 @@
   setInterval(checkWindow, 1000);
   (function poll() {
     if (finished) return;
-    setTimeout(function () { refreshState(false).then(poll, poll); }, state.status === "locked" ? 4000 : 15000);
+    var every = state.status === "locked" ? 4000 : (state.phase !== "live" || !state.ack ? 10000 : 15000);
+    setTimeout(function () { refreshState(false).then(poll, poll); }, every);
   })();
   setTimeout(attestLoop, ATTEST_EVERY);
   window.addEventListener("resize", function () { if (question) renderQuestion(); });

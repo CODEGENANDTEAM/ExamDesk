@@ -83,6 +83,7 @@ class Attempt(models.Model):
         VIOLATIONS = "violations", "Violation limit"
         FACULTY = "faculty", "Force-submitted by faculty"
         EXAM_CLOSED = "exam_closed", "Exam closed"
+        FINAL_WARNING = "final_warning", "Violation after recovery (final)"
 
     exam = models.ForeignKey(Exam, on_delete=models.CASCADE, related_name="attempts")
     student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="attempts")
@@ -106,6 +107,16 @@ class Attempt(models.Model):
     last_attested_at = models.DateTimeField(null=True, blank=True)
     # Last request from the browser holding the seat (liveness on the monitor).
     last_seen_at = models.DateTimeField(null=True, blank=True)
+    # Pre-exam warning: when the student ticked "I have read and understood".
+    warning_ack_at = models.DateTimeField(null=True, blank=True)
+    warning_ack_late = models.BooleanField(default=False)  # acknowledged after their clock started
+    # Recovery (one per attempt): reopened with a faculty-issued code; any later violation is final.
+    recovered = models.BooleanField(default=False)
+    recovered_at = models.DateTimeField(null=True, blank=True)
+    recovered_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    final_warning_ack_at = models.DateTimeField(null=True, blank=True)
+    # Time between an auto-submit and its recovery: added back to the clock.
+    paused_seconds = models.PositiveIntegerField(default=0)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["exam", "student"], name="one_attempt_per_student_exam")]
@@ -115,7 +126,8 @@ class Attempt(models.Model):
         return f"{self.exam} / {self.student.roll_no}"
 
     def compute_deadline(self):
-        base = min(self.started_at + timedelta(minutes=self.exam.duration_minutes), self.exam.ends_at)
+        own = self.started_at + timedelta(minutes=self.exam.duration_minutes, seconds=self.paused_seconds)
+        base = min(own, self.exam.ends_at)
         return base + timedelta(seconds=self.extra_seconds)
 
     def seconds_left(self, now=None) -> int:
@@ -134,7 +146,15 @@ class Attempt(models.Model):
         "violations": "It was submitted automatically after violations were recorded.",
         "faculty": "It was submitted by your invigilator.",
         "exam_closed": "It was submitted when the exam was closed.",
+        "final_warning": "It was submitted automatically: a violation was recorded after your exam was recovered (final warning).",
     }
+
+    @property
+    def acknowledged(self) -> bool:
+        """The student acknowledged the current warning (the final warning after a recovery)."""
+        if self.warning_ack_at is None:
+            return False
+        return not self.recovered or self.final_warning_ack_at is not None
 
     @property
     def submitted_how(self) -> str:
@@ -217,6 +237,7 @@ class Violation(models.Model):
         NONE = "none", "Recorded"
         DUPLICATE = "duplicate", "Duplicate (not counted)"
         WHILE_LOCKED = "while_locked", "While locked (not counted)"
+        PRE_EXAM = "pre_exam", "Before the start (not counted)"
         LOCKED = "locked", "Exam locked"
         SUBMITTED = "submitted", "Final submit"
 
@@ -240,3 +261,63 @@ class AttestationNonce(models.Model):
     used_at = models.DateTimeField(null=True, blank=True)
 
     LIFETIME = timedelta(minutes=2)
+
+
+class RecoveryCode(models.Model):
+    """A one-time code faculty issue to reopen one locked / auto-submitted attempt.
+
+    Only an HMAC of the code (keyed with SECRET_KEY and bound to the attempt) is
+    stored; the plain code is shown to faculty once.
+    """
+
+    attempt = models.ForeignKey(Attempt, on_delete=models.CASCADE, related_name="recovery_codes")
+    code_hash = models.CharField(max_length=64)
+    issued_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    failed_tries = models.PositiveSmallIntegerField(default=0)
+    invalidated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def is_active(self, now=None) -> bool:
+        now = now or timezone.now()
+        return self.used_at is None and self.invalidated_at is None and now < self.expires_at
+
+
+class StudentEvent(models.Model):
+    """Student-side activity for the audit log: sign-in, waiting room, warning, violations, lock, submit, recovery."""
+
+    class Kind(models.TextChoices):
+        SIGNIN = "signin", "Signed in (attendance)"
+        SIGNIN_REFUSED = "signin_refused", "Sign-in refused"
+        WAITING_ROOM = "waiting_room", "Entered the waiting room"
+        WARNING_ACK = "warning_ack", "Acknowledged the warning"
+        WARNING_ACK_LATE = "warning_ack_late", "Acknowledged the warning late"
+        FINAL_WARNING_ACK = "final_warning_ack", "Acknowledged the final warning"
+        VIOLATION = "violation", "Violation"
+        LOCKED = "locked", "Exam locked"
+        UNLOCKED = "unlocked", "Unlocked"
+        AUTO_SUBMIT = "auto_submit", "Auto-submitted (violations)"
+        FINAL_SUBMIT = "final_submit", "Final-warning submit"
+        RECOVERY_USED = "recovery_used", "Recovery code used"
+        RECOVERY_FAILED = "recovery_failed", "Wrong recovery code"
+        SUBMITTED = "submitted", "Submitted"
+
+    college = models.ForeignKey(College, on_delete=models.CASCADE, related_name="student_events")
+    exam = models.ForeignKey(Exam, on_delete=models.CASCADE, related_name="student_events")
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name="+")
+    attempt = models.ForeignKey(Attempt, null=True, blank=True, on_delete=models.CASCADE, related_name="events")
+    kind = models.CharField(max_length=24, choices=Kind.choices)
+    subkind = models.CharField(max_length=32, blank=True)  # violation kind, submit reason, attendance kind
+    detail = models.CharField(max_length=300, blank=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["college", "-created_at"])]

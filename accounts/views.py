@@ -1,14 +1,13 @@
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import views as auth_views
-from django.core.paginator import Paginator
 from django.db import connection
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from .forms import CollegeSettingsForm, LoginForm, SetPasswordSimpleForm, StaffCreateForm
-from .models import AuditLog, User
+from .models import User
 from .utils import audit, client_ip, college_admin_required, rate_limited
 
 
@@ -118,6 +117,20 @@ def staff_password(request, pk):
 
 @college_admin_required
 def audit_log(request):
-    logs = AuditLog.objects.filter(college=request.college).select_related("actor")
-    page = Paginator(logs, 50).get_page(request.GET.get("page"))
-    return render(request, "accounts/audit_log.html", {"page": page})
+    """Admin activity: logins, imports, exams, results, settings and every invigilator action."""
+    return _audit(request, "admin")
+
+
+@college_admin_required
+def audit_students(request):
+    """Student activity: sign-in, waiting room, warning, violations, lock/unlock, submits, recovery."""
+    return _audit(request, "students")
+
+
+def _audit(request, view):
+    from . import audit as audit_views
+
+    if request.GET.get("export") == "csv":
+        audit(request, "audit.export", target=view)
+        return audit_views.export_csv(request, request.college, view)
+    return render(request, "accounts/audit_log.html", audit_views.context(request, request.college, view))

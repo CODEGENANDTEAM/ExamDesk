@@ -193,6 +193,7 @@ class AttestedSignInTests(ExamDeskTestCase):
     def test_mid_exam_failure_counts_after_one_retry(self):
         nonce = self.start()
         self.post_json("/exam/api/signin/attest/", {"token": self.signer.token(nonce)})
+        self.ack()
         # Good periodic attestation.
         n = self.post_json("/exam/api/attest/nonce/").json()["nonce"]
         self.assertTrue(self.post_json("/exam/api/attest/", {"token": self.signer.token(n)}).json()["verified"])
@@ -207,6 +208,7 @@ class AttestedSignInTests(ExamDeskTestCase):
     def test_mid_exam_different_pc_is_violation(self):
         nonce = self.start()
         self.post_json("/exam/api/signin/attest/", {"token": self.signer.token(nonce)})
+        self.ack()
         n = self.post_json("/exam/api/attest/nonce/").json()["nonce"]
         res = self.post_json("/exam/api/attest/", {"token": self.signer.token(n, sub="99999999-0000-4000-8000-000000000000")}).json()
         self.assertEqual(res["status"], "locked")
@@ -214,6 +216,7 @@ class AttestedSignInTests(ExamDeskTestCase):
     def test_silent_client_is_caught_server_side(self):
         nonce = self.start()
         self.post_json("/exam/api/signin/attest/", {"token": self.signer.token(nonce)})
+        self.ack()
         Attempt.objects.filter(exam=self.exam).update(last_attested_at=timezone.now() - timedelta(minutes=5))
         state = self.client.get("/exam/api/state/").json()
         self.assertEqual(state["status"], "locked")

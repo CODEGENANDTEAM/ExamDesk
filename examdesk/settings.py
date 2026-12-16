@@ -216,6 +216,19 @@ SILENT_BROWSER_SECONDS = int(os.getenv("SILENT_BROWSER_SECONDS", "60"))
 # Two reports closer than this (blur + visibilitychange from one switch) count once.
 VIOLATION_DEDUPE_SECONDS = 2
 
+# Exam timeline relative to the scheduled start T0 (Exam.starts_at):
+#   T0 - EXAM_WAITING_ROOM_SECONDS  sign-in opens; students wait in the waiting room
+#   T0 - EXAM_WARNING_SECONDS       the mandatory warning screen (acknowledge + full screen)
+#   T0                              every waiting student's exam starts at the same moment
+EXAM_WAITING_ROOM_SECONDS = 5 * 60
+EXAM_WARNING_SECONDS = 60
+
+# Faculty-issued one-time recovery codes (see exams/services.py, "recovery").
+RECOVERY_CODE_LENGTH = 8
+RECOVERY_CODE_TTL_SECONDS = 10 * 60
+RECOVERY_CODE_MAX_TRIES = 5  # wrong entries before the code is invalidated
+RECOVERY_RATE_PER_ATTEMPT = (20, 300)  # code entries per attempt per 5 minutes
+
 SIGNIN_RATE_PER_IP = (30, 300)  # 30 attempts per 5 minutes per IP
 SIGNIN_RATE_PER_ROLL = (8, 300)  # 8 attempts per 5 minutes per college roll number
 LOGIN_RATE_PER_IP = (20, 300)

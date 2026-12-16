@@ -103,16 +103,24 @@ class ExamDeskTestCase(TestCase):
         return exam
 
     # --------------------------------------------------------------- student helpers
-    def signin(self, client=None, student=None, exam=None, student_id="", **extra):
+    def signin(self, client=None, student=None, exam=None, student_id="", ack=True, **extra):
+        """Sign in; once admitted to a running exam, also acknowledge the pre-exam warning
+        (as the exam page does) unless ack=False."""
         client = client or self.client
         student = student or self.student
         exam = exam or self.exam
-        return client.post(
+        res = client.post(
             "/exam/api/signin/",
             data=json.dumps({"code": exam.code, "roll_no": student.roll_no, "student_id": student_id}),
             content_type="application/json",
             **extra,
         )
+        if ack and res.status_code == 200 and res.json().get("next") == "/exam/write/":
+            self.ack(client, **extra)
+        return res
+
+    def ack(self, client=None, **extra):
+        return self.post_json("/exam/api/ack/", {"understood": True}, client=client, **extra)
 
     def post_json(self, url, data=None, client=None, **extra):
         return (client or self.client).post(url, data=json.dumps(data or {}), content_type="application/json", **extra)

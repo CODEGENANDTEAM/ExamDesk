@@ -51,6 +51,44 @@ answer 404.
    once faculty press **Publish results** and the student signs in again with the
    same code.
 
+### Timeline: waiting room, warning, synchronized start
+
+Relative to the exam's scheduled start T0 (settings `EXAM_WAITING_ROOM_SECONDS` = 300,
+`EXAM_WARNING_SECONDS` = 60):
+
+| When | Student sees | Server |
+|---|---|---|
+| before T0−5 min | "opens at …", the sign-in page retries by itself | sign-in refused (`not_open`) |
+| T0−5 → T0−1 min | **waiting room**: exam facts, server-synced countdown, readiness checks (connection, full screen, single monitor, lab PC) | attendance marked at sign-in; events recorded but **not counted** |
+| T0−1 min → T0 | **warning**: what is detected and what happens, generated from the college policy; tick "I have read and understood" + enter full screen | acknowledgement time stored on the attempt and in the student activity log |
+| T0 | question 1 for everyone at once | every attempt created before T0 has `started_at = T0` |
+| after T0 | late arrivals skip the waiting room but must acknowledge first; their clock runs from sign-in | not acknowledged by T0: the clock still runs from T0, the acknowledgement is recorded as late |
+
+No question, answer or submit is accepted before T0 and before the acknowledgement;
+violations in that time are recorded as "before the start (not counted)". The monitor
+shows *waiting room*, *warning screen* and *acknowledged* states with counts.
+
+### Recovery codes (one per attempt)
+
+For a student locked, or auto-submitted for violations, by mistake, faculty open
+**Issue recovery code** on the monitor, review the violations, enter a reason
+(audit-logged) and get an 8-character code (no look-alike characters) shown once.
+It is stored only as an HMAC bound to that attempt, is valid 10 minutes, works once,
+and is invalidated after 5 wrong entries (plus a per-attempt rate limit). The student
+types it on the locked or submitted screen: a locked exam is unlocked; an auto-submitted
+one is reopened with the time it had left at submission (capped by the exam end).
+The attempt is then on **final warning**: the student acknowledges it, and the next
+violation is a final submit that nobody can undo and no second code can reopen.
+
+### Audit log
+
+College admins see two views: **Admin activity** (logins, imports, exams, results,
+settings, every invigilator action including recovery codes with their reason) and
+**Student activity** (sign-in, waiting room, warning acknowledgement, each violation,
+lock/unlock, submits, recovery). Both filter by exam, class, roll number, type and
+date, newest first, and export CSV (formula-injection safe). Rows are colour coded
+through `--event-*` CSS variables, always with an icon and a text label.
+
 ### Violation policy (server-enforced)
 
 Detected in the browser and reported immediately: tab/window switch, leaving full
@@ -70,7 +108,8 @@ Locked means the student sees a locked screen and the server refuses answers
 until an invigilator unlocks it; the monitor raises a live alert. Two reports
 within 2 seconds (blur + visibilitychange from one switch) count once. Events
 while already locked are recorded for the invigilator but not counted. A final
-submit cannot be undone by anyone.
+submit cannot be undone, except once by a recovery code when it was an
+auto-submit for violations (see above).
 
 ### Network and lab-PC checks
 
