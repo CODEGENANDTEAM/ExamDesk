@@ -18,27 +18,22 @@
 </form>
 <div class="spread mb"><ul class="cluster" aria-label="Colour key">{% for tone, icon_char, name in tones %}<li><span class="status {% if tone == 'danger' %}danger{% elif tone == 'success' %}ok{% elif tone == 'accent' %}warn{% elif tone == 'info' %}info{% else %}muted{% endif %}">{{ name }}</span></li>{% endfor %}</ul>
   <span class="small muted">{{ page.paginator.count }} entr{{ page.paginator.count|pluralize:"y,ies" }}, newest first. Times are IST.</span></div>
-<div class="table-wrap"><table class="table dense audit responsive">
-{% if view == "admin" %}
-  <thead><tr><th>When</th><th>Event</th><th>Who</th><th>Target</th><th>Detail</th><th>IP</th></tr></thead>
+{% load ui %}<div class="table-wrap"><table class="table audit responsive">
+  <thead><tr><th>When (IST)</th><th>Event</th><th>{% if view == "admin" %}By{% else %}Student{% endif %}</th><th>{% if view == "admin" %}Target{% else %}Examination{% endif %}</th><th>Reason → outcome</th><th>From</th></tr></thead>
   <tbody>
   {% for r in rows %}
-    <tr class="ev-row ev-{{ r.tone }}" data-tone="{{ r.tone }}"><td data-label="When" class="mono nowrap">{{ r.e.created_at|date:"d M Y H:i:s" }}</td>
-      <td data-label="Event"><span class="status {% if r.tone == 'danger' %}danger{% elif r.tone == 'success' %}ok{% elif r.tone == 'accent' %}warn{% elif r.tone == 'info' %}info{% else %}muted{% endif %}">{{ r.label }}</span><span class="note">{{ r.e.action }}</span></td>
-      <td data-label="Who">{{ r.e.actor.username|default:"–" }}</td><td data-label="Target">{{ r.e.target }}</td><td data-label="Detail" class="small wrap-anywhere">{{ r.detail }}</td><td data-label="IP" class="mono">{{ r.e.ip|default:"" }}</td></tr>
-  {% empty %}<tr><td colspan="6"><div class="empty compact">{% icon "audit" %}<strong>Nothing matches</strong></div></td></tr>{% endfor %}
+    <tr class="ev-row ev-{{ r.tone }}" data-tone="{{ r.tone }}">
+      <td data-label="When" class="nowrap"><span class="mono">{{ r.e.created_at|date:"d M Y" }}</span><span class="sub mono">{{ r.e.created_at|date:"H:i:s" }}{% if r.count > 1 %} – {{ r.last|date:"H:i:s" }}{% endif %}</span></td>
+      <td data-label="Event" class="audit-event"><span class="status {% if r.tone == 'danger' %}danger{% elif r.tone == 'success' %}ok{% elif r.tone == 'accent' %}warn{% elif r.tone == 'info' %}info{% else %}muted{% endif %}">{{ r.label }}</span>{% if r.count > 1 %} <span class="tag">× {{ r.count }}</span>{% endif %}
+        <span class="audit-sentence">{{ r.sentence }}</span>
+        <details class="row-details"><summary>All fields</summary><dl class="kv small">{% if view == "admin" %}<dt>Action</dt><dd class="mono">{{ r.e.action }}</dd>{% endif %}{% for k, v in r.fields %}{% if v %}<dt>{{ k }}</dt><dd class="wrap-anywhere">{{ v }}</dd>{% endif %}{% endfor %}<dt>Recorded</dt><dd class="mono">{{ r.e.created_at|date:"d M Y H:i:s" }} IST{% if r.count > 1 %} ({{ r.count }} identical entries, earliest {{ r.last|date:"H:i:s" }}){% endif %}</dd></dl></details></td>
+      <td data-label="{% if view == 'admin' %}By{% else %}Student{% endif %}"><strong>{{ r.actor }}</strong>{% if r.actor_sub %}<span class="sub">{{ r.actor_sub }}</span>{% endif %}</td>
+      <td data-label="{% if view == 'admin' %}Target{% else %}Examination{% endif %}" class="wrap-anywhere">{{ r.target|default:"–" }}</td>
+      <td data-label="Reason → outcome" class="audit-outcome">{% if r.reason %}<span class="d-block"><span class="muted">Reason:</span> {{ r.reason }}</span>{% endif %}{% if r.outcome %}<span class="d-block"><span class="muted">Outcome:</span> {{ r.outcome }}</span>{% endif %}{% if not r.reason and not r.outcome %}<span class="muted">–</span>{% endif %}</td>
+      <td data-label="From" class="small">{% if r.origin %}<span class="mono">{{ r.origin }}</span>{% else %}<span class="muted">–</span>{% endif %}{% if view != "admin" and r.e.actor %}<span class="sub">by {{ r.e.actor.username }}</span>{% endif %}</td>
+    </tr>
+  {% empty %}<tr><td colspan="6"><div class="empty compact">{% icon "audit" %}<strong>Nothing matches</strong><p>Change or clear the filters.</p></div></td></tr>{% endfor %}
   </tbody>
-{% else %}
-  <thead><tr><th>When</th><th>Event</th><th>Student</th><th>Examination</th><th>Detail</th><th>By</th><th>IP</th></tr></thead>
-  <tbody>
-  {% for r in rows %}
-    <tr class="ev-row ev-{{ r.tone }}" data-tone="{{ r.tone }}"><td data-label="When" class="mono nowrap">{{ r.e.created_at|date:"d M Y H:i:s" }}</td>
-      <td data-label="Event"><span class="status {% if r.tone == 'danger' %}danger{% elif r.tone == 'success' %}ok{% elif r.tone == 'accent' %}warn{% elif r.tone == 'info' %}info{% else %}muted{% endif %}">{{ r.label }}</span></td>
-      <td data-label="Student"><span class="mono">{{ r.e.student.roll_no }}</span> {{ r.e.student.name }}<span class="sub">{{ r.e.student.class_group.name }}</span></td>
-      <td data-label="Examination">{{ r.e.exam.title }}</td><td data-label="Detail" class="small wrap-anywhere">{{ r.e.detail }}</td><td data-label="By">{{ r.e.actor.username|default:"" }}</td><td data-label="IP" class="mono">{{ r.e.ip|default:"" }}</td></tr>
-  {% empty %}<tr><td colspan="7"><div class="empty compact">{% icon "audit" %}<strong>Nothing matches</strong></div></td></tr>{% endfor %}
-  </tbody>
-{% endif %}
 </table></div>
 {% include "_pager.html" %}
 {% endblock %}

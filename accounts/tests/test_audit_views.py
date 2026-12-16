@@ -129,3 +129,60 @@ class AuditViewTests(ExamDeskTestCase):
             self.assertIn(var + ":", css)
         dark = css[css.index('[data-theme="dark"] {'):]
         self.assertIn("--event-", dark[: dark.index("}")])
+
+
+class AuditRowContentTests(AuditViewTests):
+    """Each row reads as a complete entry: actor, target, reason, outcome, origin, all fields."""
+
+    def row(self, rows, label):
+        return next(r for r in rows if r["label"] == label)
+
+    def test_student_rows_have_full_context(self):
+        rows = self.adm.get("/college/audit/students/").context["rows"]
+        v = self.row(rows, "Violation: Switched tab or window")
+        self.assertEqual(v["actor"], self.student.name)
+        self.assertIn(self.student.roll_no, v["actor_sub"])
+        self.assertIn("CS-A", v["actor_sub"])
+        self.assertIn(self.exam.code, v["target"])
+        self.assertIn("page hidden", v["reason"])
+        self.assertEqual(v["outcome"], "Exam locked")
+        unlocked = self.row(rows, "Unlocked")
+        self.assertIn("unlocked by alpha_fac", unlocked["outcome"])
+        sub = self.row(rows, "Auto-submitted (violations)")
+        self.assertEqual(sub["reason"], "Violation limit")
+        self.assertRegex(sub["outcome"], r"Submitted with \d+/10 answered")
+        signin = self.row(rows, "Signed in (attendance)")
+        self.assertTrue(signin["origin"])  # the IP
+        self.assertTrue(signin["fields"])
+        body = self.adm.get("/college/audit/students/").content.decode()
+        self.assertIn("All fields", body)
+        self.assertIn("Reason:", body)
+        self.assertIn("Outcome:", body)
+
+    def test_admin_rows_have_full_context(self):
+        rows = self.adm.get("/college/audit/").context["rows"]
+        rc = self.row(rows, "Recovery code issued")
+        self.assertEqual(rc["actor"], "alpha_fac")
+        self.assertIn("Faculty", rc["actor_sub"])
+        self.assertIn(self.exam.code, rc["target"])
+        self.assertIn(self.student.name, rc["target"])
+        self.assertEqual(rc["reason"], "power cut")
+        self.assertIn("valid until", rc["outcome"])
+        unlock = self.row(rows, "Unlocked")
+        self.assertIn("unlocked", unlock["outcome"])
+        self.adm.post("/college/settings/", {"allowed_networks": "10.0.0.0/8", "axondesk_tenant_ids": "", "violation_policy": "lock_lock_submit"})
+        rows = self.adm.get("/college/audit/").context["rows"]
+        settings_row = self.row(rows, "Settings changed")
+        self.assertIn("violation policy: lock_then_submit → lock_lock_submit", settings_row["outcome"])
+        self.assertIn("College admin", settings_row["actor_sub"])
+
+    def test_identical_consecutive_entries_are_grouped_but_exported_in_full(self):
+        for _ in range(4):
+            AuditLog.objects.create(college=self.college, actor=self.admin, action="staff.login", target="alpha_admin")
+        rows = self.adm.get("/college/audit/").context["rows"]
+        logins = [r for r in rows if r["e"].action == "staff.login"]
+        self.assertEqual(logins[0]["count"], 4)  # the setUp login is not adjacent
+        csv_rows = list(csv.reader(io.StringIO(self.adm.get("/college/audit/", {"export": "csv"}).content.decode())))
+        self.assertEqual(sum(1 for r in csv_rows if r[2] == "staff.login"), 5)
+        self.assertIn("outcome", csv_rows[0])
+        self.assertIn("reason", csv_rows[0])

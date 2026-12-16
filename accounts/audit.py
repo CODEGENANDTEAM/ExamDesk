@@ -44,10 +44,12 @@ ADMIN_ACTIONS = {
     "student.create": ("Student added", "info"),
     "student.update": ("Student changed", "info"),
     "student.import": ("Students imported", "info"),
+    "students.import": ("Students imported", "info"),
     "question.create": ("Question added", "info"),
     "question.update": ("Question changed", "info"),
     "question.delete": ("Question deleted", "info"),
     "question.import": ("Questions imported", "info"),
+    "questions.import": ("Questions imported", "info"),
     "exam.create": ("Exam created", "info"),
     "exam.update": ("Exam changed", "info"),
     "exam.publish": ("Exam published", "info"),
@@ -131,7 +133,7 @@ def admin_queryset(college, f):
 
     from .models import AuditLog
 
-    qs = AuditLog.objects.filter(college=college).select_related("actor")
+    qs = AuditLog.objects.filter(college=college).select_related("actor", "college")
     if f["exam"]:
         qs = qs.filter(detail__exam=f["exam"].pk)
     if f["class"]:
@@ -147,7 +149,7 @@ def admin_queryset(college, f):
 def student_queryset(college, f):
     from exams.models import StudentEvent
 
-    qs = StudentEvent.objects.filter(college=college).select_related("exam", "student__class_group", "actor")
+    qs = StudentEvent.objects.filter(college=college).select_related("exam__college", "student__class_group", "actor", "attempt")
     if f["exam"]:
         qs = qs.filter(exam=f["exam"])
     if f["class"]:
@@ -193,16 +195,211 @@ def _detail_text(detail) -> str:
     return str(detail)
 
 
-def admin_rows(entries):
-    for e in entries:
-        label, tone = admin_label(e.action)
-        yield {"e": e, "label": label, "tone": tone, "icon": TONE_ICONS[tone], "detail": _detail_text(e.detail)}
+# ------------------------------------------------------------------ readable rows
+# Every row is a complete sentence with: when, actor, action, target, reason, outcome and
+# where it came from, plus every stored field for the expandable panel. Consecutive
+# identical entries (e.g. repeated logins, duplicate blur reports) are grouped.
+
+ROLE_TEXT = {"admin": "College admin", "faculty": "Faculty"}
+ADMIN_OUTCOME = {
+    "attempt.unlock": "Exam locked → unlocked; the student can continue",
+    "attempt.allow_move": "The student may sign in on another PC; the current PC loses the seat",
+    "attempt.allow_unverified": "Lab-PC verification waived for this student in this exam",
+    "attempt.force_submit": "Attempt submitted by the invigilator (final)",
+    "exam.publish": "Published; sign-in code issued",
+    "exam.close": "Examination closed; unfinished attempts submitted",
+    "exam.results_published": "Results and correct answers visible to students",
+    "exam.results_hidden": "Results withdrawn from students",
+    "staff.deactivate": "Account can no longer sign in",
+    "staff.activate": "Account can sign in again",
+    "labpc.authorise": "PC may sit examinations",
+    "labpc.revoke": "PC refused at sign-in while authorised-only is on",
+}
 
 
-def student_rows(events):
-    for ev in events:
-        tone = student_tone(ev)
-        yield {"e": ev, "label": student_label(ev), "tone": tone, "icon": TONE_ICONS[tone]}
+def _actor_admin(e):
+    if not e.actor:
+        return "System", ""
+    name = e.actor.get_full_name() or e.actor.username
+    return name, f"{e.actor.username} · {ROLE_TEXT.get(e.actor.role, 'Platform')}"
+
+
+def _fmt_value(v):
+    if isinstance(v, (dict, list)):
+        return json.dumps(v, ensure_ascii=False)
+    return "" if v is None else str(v)
+
+
+class _Lookups:
+    """Per-page caches so a page of 50 rows costs a handful of queries."""
+
+    def __init__(self, college):
+        self.college = college
+        self._exams, self._students = {}, {}
+
+    def exam(self, pk):
+        from exams.models import Exam
+
+        if pk not in self._exams:
+            self._exams[pk] = Exam.objects.filter(college=self.college, pk=pk).first() if pk else None
+        return self._exams[pk]
+
+    def student(self, roll):
+        from academics.models import Student
+
+        if roll not in self._students:
+            self._students[roll] = Student.objects.filter(college=self.college, roll_no=roll).select_related("class_group").first() if roll else None
+        return self._students[roll]
+
+
+def describe_admin(e, look: _Lookups) -> dict:
+    label, tone = admin_label(e.action)
+    actor, actor_sub = _actor_admin(e)
+    d = e.detail if isinstance(e.detail, dict) else {}
+    target = e.target
+    exam = look.exam(d.get("exam")) if isinstance(d.get("exam"), int) else None
+    student = look.student(d.get("roll_no")) if d.get("roll_no") else None
+    if exam is not None:
+        target = f"{exam.title}" + (f" ({exam.code})" if exam.code else "")
+        if student is not None:
+            klass = f", {student.class_group.name}" if student.class_group_id else ""
+            target += f" · {student.name} ({student.roll_no}{klass})"
+    reason = d.get("reason", "")
+    outcome = ADMIN_OUTCOME.get(e.action, "")
+    if e.action == "attempt.extend" and d.get("minutes"):
+        outcome = f"Deadline extended by {d['minutes']} min"
+    elif e.action == "attempt.recovery_code":
+        outcome = f"One-time code issued (status {d.get('status', '')}), valid until {d.get('expires', '')} IST"
+    elif e.action == "college.settings" and isinstance(d.get("changes"), dict):
+        parts = [f"{k.replace('_', ' ')}: {_fmt_value(v.get('from')) or '(empty)'} → {_fmt_value(v.get('to')) or '(empty)'}" for k, v in d["changes"].items() if isinstance(v, dict)]
+        outcome = "; ".join(parts) or "No change"
+    elif e.action.endswith(".import"):
+        outcome = ", ".join(f"{v} {k}" for k, v in d.items() if isinstance(v, int)) or outcome
+    elif e.action.startswith("permission.") and d.get("scope"):
+        flags = [n for n, f in (("create", d.get("can_create")), ("run", d.get("can_run"))) if f]
+        outcome = f"{d.get('scope')} grant" + (f": may {' and '.join(flags)}" if flags else "")
+    sentence = label + (f": {target}" if target else "")
+    fields = [("Action code", e.action)] + [(k.replace("_", " ").capitalize(), _fmt_value(v)) for k, v in d.items()]
+    return {
+        "e": e, "label": label, "tone": tone, "icon": TONE_ICONS[tone], "detail": _detail_text(e.detail),
+        "actor": actor, "actor_sub": actor_sub, "target": target, "reason": reason, "outcome": outcome,
+        "origin": e.ip or "", "sentence": sentence, "fields": fields, "count": 1, "last": None,
+    }
+
+
+def _student_actor(ev):
+    s = ev.student
+    klass = s.class_group.name if s.class_group_id else "no class"
+    return s.name, f"{s.roll_no} · {klass}"
+
+
+def describe_student(ev, look: _Lookups, extras: dict) -> dict:
+    from exams.models import StudentEvent as E, Violation
+
+    tone = student_tone(ev)
+    label = student_label(ev)
+    actor, actor_sub = _student_actor(ev)
+    exam = ev.exam
+    target = exam.title + (f" ({exam.code})" if exam.code else "")
+    attempt = ev.attempt
+    reason = outcome = ""
+    detail = ev.detail or ""
+    if ev.kind == E.Kind.VIOLATION:
+        head, _, tail = detail.rpartition(" - ")
+        reason = head or detail
+        outcome = tail if head else ""
+        sentence = f"{actor} triggered a violation: {Violation.Kind(ev.subkind).label.lower() if ev.subkind in Violation.Kind.values else ev.subkind}"
+    elif ev.kind == E.Kind.SIGNIN:
+        sentence = f"{actor} signed in"
+        outcome = detail
+    elif ev.kind == E.Kind.SIGNIN_REFUSED:
+        sentence = f"Sign-in refused for {actor}"
+        reason = detail
+        outcome = "Not admitted"
+    elif ev.kind == E.Kind.LOCKED:
+        sentence = f"{actor}'s examination was locked"
+        reason = detail
+        outcome = "In progress → locked; answers refused until an invigilator unlocks"
+    elif ev.kind == E.Kind.UNLOCKED:
+        by = ev.actor.get_full_name() or ev.actor.username if ev.actor else "an invigilator"
+        sentence = f"{actor}'s examination was unlocked"
+        outcome = f"Locked → unlocked by {by}"
+    elif ev.kind in (E.Kind.AUTO_SUBMIT, E.Kind.FINAL_SUBMIT, E.Kind.SUBMITTED):
+        why, _, left = detail.partition("; ")
+        sentence = f"{actor}'s examination was submitted"
+        reason = why
+        answered = extras.get("answered", {}).get(ev.attempt_id)
+        total = attempt.total if attempt else 0
+        outcome = "Submitted" + (f" with {answered}/{total} answered" if answered is not None else "") + (f"; {left}" if left else "")
+    elif ev.kind == E.Kind.RECOVERY_USED:
+        sentence = f"{actor} used a recovery code"
+        reason = extras.get("recovery_reason", {}).get(ev.attempt_id, "")
+        outcome = detail.replace("; final warning", "") + "; now on final warning" if detail else "Reopened on final warning"
+    elif ev.kind == E.Kind.RECOVERY_FAILED:
+        sentence = f"{actor} entered a wrong recovery code"
+        outcome = detail
+    else:
+        sentence = f"{actor}: {label.lower()}"
+        outcome = detail
+    origin = ev.ip or ""
+    if attempt is not None:
+        pc = f"lab PC {attempt.pc_host} (verified)" if attempt.device_verified and attempt.pc_host else ("lab PC not verified" if exam.college.requires_attestation else "")
+        if pc:
+            origin = f"{origin} · {pc}" if origin else pc
+    fields = [("Event", ev.kind + (":" + ev.subkind if ev.subkind else "")), ("Stored detail", detail), ("Examination", target),
+              ("Student", f"{actor} ({actor_sub})")]
+    if ev.actor:
+        fields.append(("By", ev.actor.username))
+    if attempt is not None:
+        fields += [("Attempt status now", attempt.get_status_display()), ("Counted violations", str(attempt.violation_count)),
+                   ("Signed in from", attempt.signin_ip or "")]
+    return {
+        "e": ev, "label": label, "tone": tone, "icon": TONE_ICONS[tone], "actor": actor, "actor_sub": actor_sub,
+        "target": target, "reason": reason, "outcome": outcome, "origin": origin, "sentence": sentence,
+        "fields": fields, "count": 1, "last": None, "detail": detail,
+    }
+
+
+def _group(rows, key):
+    """Collapse consecutive identical entries (newest first) into one row with a count."""
+    out = []
+    for r in rows:
+        k = key(r)
+        if out and out[-1]["_key"] == k:
+            out[-1]["count"] += 1
+            out[-1]["last"] = r["e"].created_at  # the oldest of the run
+            continue
+        r["_key"] = k
+        out.append(r)
+    return out
+
+
+def admin_rows(entries, college=None):
+    entries = list(entries)
+    look = _Lookups(college or (entries[0].college if entries else None))
+    rows = [describe_admin(e, look) for e in entries]
+    return _group(rows, lambda r: (r["e"].action, r["e"].actor_id, r["e"].target, r["reason"], r["outcome"]))
+
+
+def _student_extras(events):
+    from django.db.models import Count, Q
+
+    from exams.models import Attempt, RecoveryCode
+
+    ids = {ev.attempt_id for ev in events if ev.attempt_id}
+    answered = dict(Attempt.objects.filter(pk__in=ids).annotate(n=Count("items", filter=Q(items__selected__isnull=False))).values_list("pk", "n"))
+    reasons = {}
+    for rc in RecoveryCode.objects.filter(attempt_id__in=ids, used_at__isnull=False).order_by("used_at"):
+        reasons[rc.attempt_id] = rc.reason
+    return {"answered": answered, "recovery_reason": reasons}
+
+
+def student_rows(events, college=None):
+    events = list(events)
+    look = _Lookups(college)
+    extras = _student_extras(events)
+    rows = [describe_student(ev, look, extras) for ev in events]
+    return _group(rows, lambda r: (r["e"].kind, r["e"].subkind, r["e"].student_id, r["e"].exam_id, r["detail"], r["tone"]))
 
 
 def context(request, college, view: str) -> dict:
@@ -212,7 +409,7 @@ def context(request, college, view: str) -> dict:
     f = _filters(request, college)
     qs = admin_queryset(college, f) if view == "admin" else student_queryset(college, f)
     page = Paginator(qs, 50).get_page(request.GET.get("page"))
-    rows = list(admin_rows(page) if view == "admin" else student_rows(page))
+    rows = admin_rows(page, college) if view == "admin" else student_rows(page, college)
     return {
         "view": view,
         "page": page,
@@ -232,17 +429,28 @@ def export_csv(request, college, view: str) -> HttpResponse:
     response["Content-Disposition"] = f'attachment; filename="audit-{view}-{timezone.localdate():%Y%m%d}.csv"'
     writer = csv.writer(response)
     if view == "admin":
-        writer.writerow(["when_ist", "who", "action", "label", "target", "detail", "ip"])
-        for r in admin_rows(admin_queryset(college, f)[:50000]):
-            e = r["e"]
-            writer.writerow([csv_safe(v) for v in (_when(e.created_at), e.actor.username if e.actor else "", e.action, r["label"], e.target, r["detail"], e.ip or "")])
+        writer.writerow(["when_ist", "who", "action", "label", "role", "target", "reason", "outcome", "detail", "ip"])
+        qs = admin_queryset(college, f)[:50000]
+        look = _Lookups(college)
+        for chunk_start in range(0, qs.count(), 500):
+            for e in qs[chunk_start:chunk_start + 500]:
+                r = describe_admin(e, look)  # every entry, never grouped
+                writer.writerow([csv_safe(v) for v in (
+                    _when(e.created_at), e.actor.username if e.actor else "", e.action, r["label"],
+                    r["actor_sub"].split(" · ")[-1] if r["actor_sub"] else "", r["target"], r["reason"], r["outcome"], r["detail"], e.ip or "",
+                )])
     else:
-        writer.writerow(["when_ist", "exam", "class", "roll_no", "name", "event", "type", "detail", "by", "ip"])
-        for r in student_rows(student_queryset(college, f)[:50000]):
-            e = r["e"]
-            klass = e.student.class_group.name if e.student.class_group_id else ""
-            writer.writerow([csv_safe(v) for v in (
-                _when(e.created_at), e.exam.title, klass, e.student.roll_no, e.student.name, r["label"], e.kind + (":" + e.subkind if e.subkind else ""),
-                e.detail, e.actor.username if e.actor else "", e.ip or "",
-            )])
+        writer.writerow(["when_ist", "exam", "class", "roll_no", "name", "event", "type", "reason", "outcome", "origin", "detail", "by", "ip"])
+        qs = student_queryset(college, f)[:50000]
+        for chunk_start in range(0, qs.count(), 500):
+            events = list(qs[chunk_start:chunk_start + 500])
+            look, extras = _Lookups(college), _student_extras(events)
+            for ev in events:
+                r = describe_student(ev, look, extras)
+                klass = ev.student.class_group.name if ev.student.class_group_id else ""
+                writer.writerow([csv_safe(v) for v in (
+                    _when(ev.created_at), ev.exam.title, klass, ev.student.roll_no, ev.student.name, r["label"],
+                    ev.kind + (":" + ev.subkind if ev.subkind else ""), r["reason"], r["outcome"], r["origin"], ev.detail,
+                    ev.actor.username if ev.actor else "", ev.ip or "",
+                )])
     return response
