@@ -1,0 +1,114 @@
+# ExamDesk production stack. Runs as Compose project "examdesk" next to
+# AxonDesk on the same host: its own Postgres and Redis, its own volumes, and
+# the web port bound to localhost only (Caddy proxies to it).
+x-app-environment: &app-environment
+  DJANGO_SETTINGS_MODULE: examdesk.settings
+  DJANGO_DEBUG: "false"
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?Set DJANGO_ALLOWED_HOSTS}
+  DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:?Set DJANGO_CSRF_TRUSTED_ORIGINS}
+  DJANGO_SECURE_HSTS_SECONDS: ${DJANGO_SECURE_HSTS_SECONDS:-31536000}
+  EXAMDESK_TRUST_PROXY: "true"
+  POSTGRES_DB: ${POSTGRES_DB:-examdesk}
+  POSTGRES_USER: ${POSTGRES_USER:-examdesk}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/0
+  EXAMDESK_CACHE_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/1
+  AXONDESK_ISSUER: ${AXONDESK_ISSUER:-https://axondesk.codexonic.cloud}
+  AXONDESK_JWKS_URL: ${AXONDESK_JWKS_URL:-https://axondesk.codexonic.cloud/.well-known/axondesk-attestation.json}
+  EXAMDESK_SUPERUSER: ${EXAMDESK_SUPERUSER:-platform}
+  EXAMDESK_SUPERUSER_PASSWORD: ${EXAMDESK_SUPERUSER_PASSWORD:-}
+  EXAMDESK_ADMIN_USER: ${EXAMDESK_ADMIN_USER:-admin}
+  EXAMDESK_ADMIN_PASSWORD: ${EXAMDESK_ADMIN_PASSWORD:-}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+x-app-service: &app-service
+  build:
+    context: .
+    dockerfile: Dockerfile.production
+  image: examdesk:${EXAMDESK_IMAGE_TAG:-local}
+  environment: *app-environment
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-examdesk}
+      POSTGRES_USER: ${POSTGRES_USER:-examdesk}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - examdesk-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD}"]
+    volumes:
+      - examdesk-redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    restart: unless-stopped
+
+  migrate:
+    <<: *app-service
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    <<: *app-service
+    command: ["web"]
+    ports:
+      - "${EXAMDESK_BIND_ADDRESS:-127.0.0.1}:${EXAMDESK_PORT:-8100}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz/ready/', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  scheduler:
+    <<: *app-service
+    command: ["scheduler"]
+    environment:
+      <<: *app-environment
+      SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-15}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  examdesk-postgres:
+  examdesk-redis:

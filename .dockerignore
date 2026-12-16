@@ -1,0 +1,10 @@
+.git
+.github
+.venv
+**/__pycache__
+*.pyc
+db.sqlite3
+staticfiles
+deploy/.env.production
+.env
+.env.*

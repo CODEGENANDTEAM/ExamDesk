@@ -1,0 +1,25 @@
+FROM python:3.13-slim AS runtime
+
+ENV DJANGO_SETTINGS_MODULE=examdesk.settings \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN groupadd --system examdesk \
+    && useradd --system --gid examdesk --home-dir /app examdesk
+
+WORKDIR /app
+COPY requirements/base.txt /tmp/requirements.txt
+RUN python -m pip install --no-cache-dir -r /tmp/requirements.txt
+
+COPY --chown=examdesk:examdesk . /app
+# Static files are collected at build time (WhiteNoise serves them hashed and
+# compressed); DEBUG must be off so the manifest storage is used.
+RUN DJANGO_DEBUG=false DJANGO_SECRET_KEY=build-only DJANGO_ALLOWED_HOSTS=localhost \
+      python manage.py collectstatic --noinput -v0 \
+    && chmod 0555 /app/scripts/docker_entrypoint.sh
+
+USER examdesk
+EXPOSE 8000
+ENTRYPOINT ["/app/scripts/docker_entrypoint.sh"]
+CMD ["web"]
