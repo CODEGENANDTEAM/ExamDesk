@@ -1,0 +1,365 @@
+"""Student side: password-less sign-in and the exam API.
+
+The browser never receives the full paper or any correctness information:
+it fetches one question at a time (text + shuffled option texts) and refers
+to options by their index in its own shuffled order.
+"""
+from __future__ import annotations
+
+import json
+import time
+from functools import wraps
+
+from django.conf import settings
+from django.http import JsonResponse
+from django.shortcuts import redirect, render
+from django.utils import timezone
+from django.views.decorators.http import require_GET, require_POST
+
+from academics.models import Option
+from accounts.utils import client_ip, rate_limited
+
+from . import broadcast, services
+from .attestation import AttestationError, issue_nonce, verify_token
+from .models import Attempt, Exam, SignInLog, Violation
+from .services import ExamError
+
+SEAT = "exam_seat"
+SEAT_TOKENS = "exam_seat_tokens"
+PENDING = "exam_pending_signin"
+RESULT = "exam_result_attempt"
+ATTEST_FAILS = "exam_attest_failures"
+PENDING_MAX_AGE = 180
+
+
+def _json_body(request) -> dict:
+    try:
+        data = json.loads(request.body or b"{}")
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _error(code: str, message: str, status: int = 400, **extra) -> JsonResponse:
+    return JsonResponse({"ok": False, "error": code, "message": message, **extra}, status=status)
+
+
+def _ensure_session(request) -> str:
+    if not request.session.session_key:
+        request.session.save()
+    return request.session.session_key
+
+
+def current_attempt(request) -> Attempt | None:
+    seat = request.session.get(SEAT)
+    if not isinstance(seat, dict):
+        return None
+    attempt = Attempt.objects.select_related("exam__college", "student").filter(pk=seat.get("attempt")).first()
+    if attempt is None or not seat.get("token"):
+        return None
+    import hmac
+
+    if not hmac.compare_digest(attempt.session_token_hash, services.hash_token(seat["token"])):
+        return None  # moved to another PC: this browser lost the seat
+    return attempt
+
+
+def exam_api(view):
+    """Resolve the session's attempt, enforce network, deadline and attestation."""
+
+    @wraps(view)
+    def wrapper(request, *args, **kwargs):
+        attempt = current_attempt(request)
+        if attempt is None:
+            return _error("no_seat", "You are not signed in to an exam on this browser.", 401)
+        if not attempt.exam.college.ip_allowed(client_ip(request)):
+            return _error("network", "Exam requests must come from the college lab network.", 403)
+        if not services.enforce_deadline(attempt):
+            services.enforce_attestation(attempt)
+            attempt.refresh_from_db()
+        return view(request, attempt, *args, **kwargs)
+
+    return wrapper
+
+
+def state_payload(attempt: Attempt) -> dict:
+    college = attempt.exam.college
+    override = services.override_for(attempt.exam, attempt.student)
+    return {
+        "ok": True,
+        "status": attempt.status,
+        "seconds_left": attempt.seconds_left(),
+        "total": attempt.total,
+        "answered": services.answered_positions(attempt) if not attempt.is_final else [],
+        "violations": attempt.violation_count,
+        "violation_limit": services.violation_limit(college.violation_policy),
+        "attestation": college.requires_attestation and not (override and override.allow_unverified),
+        "submit_reason": attempt.get_submit_reason_display() if attempt.submit_reason else "",
+    }
+
+
+# ------------------------------------------------------------------ sign-in
+def signin_page(request):
+    attempt = current_attempt(request)
+    if attempt is not None and not attempt.is_final:
+        return redirect("exam_write")
+    return render(request, "exams/signin.html", {"agent_url": settings.AXONDESK_AGENT_URL})
+
+
+def _admit_response(request, exam, student, device=None):
+    tokens = request.session.get(SEAT_TOKENS) or {}
+    token = tokens.get(str(exam.pk)) or services.new_session_token()
+    attempt, kind = services.admit(exam, student, token=token, ip=client_ip(request), device=device)
+    tokens[str(exam.pk)] = token
+    request.session[SEAT_TOKENS] = tokens
+    request.session[SEAT] = {"attempt": attempt.pk, "token": token}
+    request.session.pop(PENDING, None)
+    request.session[ATTEST_FAILS] = 0
+    return JsonResponse({"ok": True, "next": "/exam/write/", "kind": kind})
+
+
+@require_POST
+def signin_api(request):
+    data = _json_body(request)
+    ip = client_ip(request)
+    code = services.normalise_code(str(data.get("code", "")))
+    roll = str(data.get("roll_no", "")).strip()[:40]
+    if rate_limited(f"signin:ip:{ip}", settings.SIGNIN_RATE_PER_IP) or rate_limited(
+        f"signin:roll:{code}:{roll.lower()}", settings.SIGNIN_RATE_PER_ROLL
+    ):
+        return _error("rate_limited", "Too many attempts. Wait a few minutes and try again.", 429)
+    try:
+        exam, student = services.resolve_signin(code=code, roll_no=roll, student_id=str(data.get("student_id", "")), ip=ip)
+    except ExamError as exc:
+        return _error(exc.code, exc.message, 403 if exc.code == "network" else 400)
+
+    existing = exam.attempts.filter(student=student).first()
+    if existing is not None:
+        services.enforce_deadline(existing)
+    if existing is not None and existing.is_final:
+        if exam.results_published:
+            request.session[RESULT] = existing.pk
+            return JsonResponse({"ok": True, "next": "/exam/result/"})
+        return _error("submitted", "You have already submitted this exam. Results are not published yet.")
+
+    try:
+        services.check_exam_window(exam, existing)
+    except ExamError as exc:
+        return _error(exc.code, exc.message)
+
+    override = services.override_for(exam, student)
+    if exam.college.requires_attestation and not (override and override.allow_unverified):
+        nonce = issue_nonce(session_key=_ensure_session(request), exam=exam, student=student)
+        request.session[PENDING] = {"exam": exam.pk, "student": student.pk, "at": time.time()}
+        return JsonResponse({"ok": True, "attest": True, "nonce": nonce, "agent": settings.AXONDESK_AGENT_URL})
+    try:
+        return _admit_response(request, exam, student)
+    except ExamError as exc:
+        SignInLog.objects.create(exam=exam, student=student, ip=ip, reason=exc.code)
+        broadcast.student_changed(exam, student)
+        return _error(exc.code, exc.message, 409 if exc.code == "elsewhere" else 400)
+
+
+@require_POST
+def signin_attest(request):
+    pending = request.session.get(PENDING)
+    if not isinstance(pending, dict) or time.time() - pending.get("at", 0) > PENDING_MAX_AGE:
+        return _error("expired", "Sign-in timed out. Start again.")
+    if rate_limited(f"signin:attest:{client_ip(request)}", settings.SIGNIN_RATE_PER_IP):
+        return _error("rate_limited", "Too many attempts. Wait a few minutes and try again.", 429)
+    exam = Exam.objects.select_related("college").filter(pk=pending["exam"]).first()
+    student = exam.eligible_students().filter(pk=pending["student"]).first() if exam else None
+    if exam is None or student is None:
+        return _error("expired", "Sign-in timed out. Start again.")
+    data = _json_body(request)
+    ip = client_ip(request)
+    if not exam.college.ip_allowed(ip):
+        return _error("network", "This exam can only be taken from the college lab network.", 403)
+    token = data.get("token")
+    try:
+        if not token:
+            raise AttestationError("agent_unreachable", str(data.get("error", ""))[:100])
+        device = verify_token(token, session_key=_ensure_session(request), exam=exam, college=exam.college)
+    except AttestationError as exc:
+        request.session.pop(PENDING, None)
+        SignInLog.objects.create(exam=exam, student=student, ip=ip, reason=f"device_unverified:{exc.code}"[:64])
+        broadcast.student_changed(exam, student)
+        return _error(
+            "device_unverified",
+            "This PC could not be verified as a college lab PC (AxonDesk). Ask your invigilator.",
+            403,
+            reason=exc.code,
+        )
+    try:
+        return _admit_response(request, exam, student, device=device)
+    except ExamError as exc:
+        SignInLog.objects.create(exam=exam, student=student, ip=ip, reason=exc.code)
+        broadcast.student_changed(exam, student)
+        return _error(exc.code, exc.message, 409 if exc.code == "elsewhere" else 400)
+
+
+@require_POST
+def signout(request):
+    for key in (SEAT, PENDING, RESULT):
+        request.session.pop(key, None)
+    return redirect("exam_signin")
+
+
+# ------------------------------------------------------------------ exam page
+def write_page(request):
+    attempt = current_attempt(request)
+    if attempt is None:
+        return redirect("exam_signin")
+    if attempt.is_final or services.enforce_deadline(attempt):
+        return redirect("exam_done")
+    return render(
+        request,
+        "exams/write.html",
+        {
+            "attempt": attempt,
+            "exam": attempt.exam,
+            "student": attempt.student,
+            "agent_url": settings.AXONDESK_AGENT_URL,
+            "attest_interval": settings.ATTESTATION_INTERVAL_SECONDS,
+        },
+    )
+
+
+@require_GET
+@exam_api
+def api_state(request, attempt):
+    if request.GET.get("boot") == "1" and not attempt.is_final:
+        Attempt.objects.filter(pk=attempt.pk).update(page_loads=attempt.page_loads + 1)
+        if attempt.page_loads + 1 > 1:
+            services.record_violation(attempt, Violation.Kind.PAGE_RELOAD, "exam page loaded again")
+        attempt.refresh_from_db()
+    return JsonResponse(state_payload(attempt))
+
+
+@require_GET
+@exam_api
+def api_question(request, attempt, position):
+    if attempt.is_final:
+        return _error("final", "This exam has been submitted.", 409, state=state_payload(attempt))
+    if attempt.status == Attempt.Status.LOCKED:
+        return _error("locked", "Your exam is locked. Ask your invigilator.", 423, state=state_payload(attempt))
+    try:
+        payload = services.question_payload(attempt, position)
+    except ExamError as exc:
+        return _error(exc.code, exc.message, 404)
+    return JsonResponse({"ok": True, "question": payload, "seconds_left": attempt.seconds_left()})
+
+
+@require_POST
+@exam_api
+def api_answer(request, attempt):
+    data = _json_body(request)
+    position, choice = data.get("position"), data.get("choice")
+    if not isinstance(position, int) or not (choice is None or isinstance(choice, int)) or isinstance(choice, bool):
+        return _error("bad_request", "Bad answer.")
+    try:
+        services.save_answer(attempt, position, choice)
+    except ExamError as exc:
+        attempt.refresh_from_db()
+        status = {"final": 409, "locked": 423}.get(exc.code, 400)
+        return _error(exc.code, exc.message, status, state=state_payload(attempt))
+    return JsonResponse({"ok": True, "position": position, "choice": choice, "seconds_left": attempt.seconds_left()})
+
+
+@require_POST
+@exam_api
+def api_violation(request, attempt):
+    data = _json_body(request)
+    kind = str(data.get("kind", ""))
+    if kind not in Violation.Kind.values:
+        return _error("bad_kind", "Unknown event.")
+    services.record_violation(attempt, kind, str(data.get("detail", ""))[:300])
+    attempt.refresh_from_db()
+    return JsonResponse(state_payload(attempt))
+
+
+@require_POST
+@exam_api
+def api_attest_nonce(request, attempt):
+    if attempt.is_final:
+        return _error("final", "Submitted.", 409)
+    nonce = issue_nonce(session_key=_ensure_session(request), exam=attempt.exam, student=attempt.student)
+    return JsonResponse({"ok": True, "nonce": nonce})
+
+
+@require_POST
+@exam_api
+def api_attest(request, attempt):
+    """Mid-exam attestation. Two consecutive failures (one retry) count as a violation."""
+    if attempt.is_final:
+        return JsonResponse(state_payload(attempt))
+    data = _json_body(request)
+    token = data.get("token")
+    try:
+        if not token:
+            raise AttestationError("agent_unreachable", "")
+        device = verify_token(token, session_key=_ensure_session(request), exam=attempt.exam, college=attempt.exam.college)
+    except AttestationError as exc:
+        fails = int(request.session.get(ATTEST_FAILS, 0)) + 1
+        request.session[ATTEST_FAILS] = fails
+        if fails >= 2:
+            request.session[ATTEST_FAILS] = 0
+            override = services.override_for(attempt.exam, attempt.student)
+            if attempt.exam.college.requires_attestation and not (override and override.allow_unverified):
+                services.record_violation(attempt, Violation.Kind.DEVICE_UNVERIFIED, exc.code)
+        attempt.refresh_from_db()
+        return JsonResponse({**state_payload(attempt), "verified": False, "retry": fails == 1})
+    request.session[ATTEST_FAILS] = 0
+    if attempt.pc_device_id and device["sub"] != attempt.pc_device_id:
+        services.record_violation(attempt, Violation.Kind.DEVICE_UNVERIFIED, "attested from a different PC")
+    else:
+        services.record_attestation(attempt, device)
+    attempt.refresh_from_db()
+    return JsonResponse({**state_payload(attempt), "verified": True})
+
+
+@require_POST
+@exam_api
+def api_submit(request, attempt):
+    if attempt.status == Attempt.Status.LOCKED:
+        return _error("locked", "Your exam is locked. Ask your invigilator.", 423, state=state_payload(attempt))
+    services.finalize(attempt, Attempt.SubmitReason.STUDENT)
+    attempt.refresh_from_db()
+    return JsonResponse({**state_payload(attempt), "next": "/exam/done/"})
+
+
+def done_page(request):
+    attempt = current_attempt(request)
+    if attempt is not None and not attempt.is_final:
+        services.enforce_deadline(attempt)
+        if not attempt.is_final:
+            return redirect("exam_write")
+    return render(request, "exams/done.html", {"attempt": attempt})
+
+
+def result_page(request):
+    attempt_id = request.session.get(RESULT)
+    seat = current_attempt(request)
+    attempt = None
+    if attempt_id:
+        attempt = Attempt.objects.select_related("exam", "student").filter(pk=attempt_id).first()
+    elif seat is not None and seat.is_final:
+        attempt = seat
+    if attempt is None or not attempt.is_final or not attempt.exam.results_published:
+        return redirect("exam_signin")
+    items = []
+    for item in attempt.items.select_related("question", "selected"):
+        options = {o.id: o for o in Option.objects.filter(id__in=item.option_order)}
+        items.append(
+            {
+                "position": item.position,
+                "text": item.question.text,
+                "options": [
+                    {"text": options[oid].text, "correct": options[oid].is_correct, "chosen": oid == item.selected_id}
+                    for oid in item.option_order
+                    if oid in options
+                ],
+                "is_correct": bool(item.selected and item.selected.is_correct),
+            }
+        )
+    return render(request, "exams/result.html", {"attempt": attempt, "items": items, "now": timezone.now()})

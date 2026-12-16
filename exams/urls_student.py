@@ -1,0 +1,20 @@
+from django.urls import path
+
+from . import views_student as v
+
+urlpatterns = [
+    path("", v.signin_page, name="exam_signin"),
+    path("signout/", v.signout, name="exam_signout"),
+    path("write/", v.write_page, name="exam_write"),
+    path("done/", v.done_page, name="exam_done"),
+    path("result/", v.result_page, name="exam_result"),
+    path("api/signin/", v.signin_api, name="exam_api_signin"),
+    path("api/signin/attest/", v.signin_attest, name="exam_api_signin_attest"),
+    path("api/state/", v.api_state, name="exam_api_state"),
+    path("api/q/<int:position>/", v.api_question, name="exam_api_question"),
+    path("api/answer/", v.api_answer, name="exam_api_answer"),
+    path("api/violation/", v.api_violation, name="exam_api_violation"),
+    path("api/attest/nonce/", v.api_attest_nonce, name="exam_api_attest_nonce"),
+    path("api/attest/", v.api_attest, name="exam_api_attest"),
+    path("api/submit/", v.api_submit, name="exam_api_submit"),
+]

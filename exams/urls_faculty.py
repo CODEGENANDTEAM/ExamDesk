@@ -1,0 +1,20 @@
+from django.urls import path
+
+from . import views_faculty as v
+
+urlpatterns = [
+    path("", v.dashboard, name="staff_dashboard"),
+    path("exams/new/", v.exam_edit, name="exam_new"),
+    path("exams/<int:pk>/", v.exam_detail, name="exam_detail"),
+    path("exams/<int:pk>/edit/", v.exam_edit, name="exam_edit"),
+    path("exams/<int:pk>/publish/", v.exam_publish, name="exam_publish"),
+    path("exams/<int:pk>/close/", v.exam_close, name="exam_close"),
+    path("exams/<int:pk>/projector/", v.exam_projector, name="exam_projector"),
+    path("exams/<int:pk>/monitor/", v.exam_monitor, name="exam_monitor"),
+    path("exams/<int:pk>/monitor/data/", v.monitor_data, name="monitor_data"),
+    path("exams/<int:pk>/students/<int:student_pk>/action/", v.monitor_action, name="monitor_action"),
+    path("exams/<int:pk>/students/<int:student_pk>/", v.attempt_detail, name="attempt_detail"),
+    path("exams/<int:pk>/results/", v.exam_results, name="exam_results"),
+    path("exams/<int:pk>/results.csv", v.exam_results_csv, name="exam_results_csv"),
+    path("exams/<int:pk>/results/publish/", v.exam_publish_results, name="exam_publish_results"),
+]

@@ -1,0 +1,19 @@
+from django.contrib import admin
+from django.contrib.auth import views as auth_views
+from django.urls import include, path
+
+from accounts import views as account_views
+
+urlpatterns = [
+    path("", account_views.home, name="home"),
+    path("login/", account_views.LoginView.as_view(), name="login"),
+    path("logout/", auth_views.LogoutView.as_view(), name="logout"),
+    path("healthz/live/", account_views.health_live, name="health_live"),
+    path("healthz/ready/", account_views.health_ready, name="health_ready"),
+    path("college/", include("accounts.urls")),
+    path("college/", include("academics.urls_admin")),
+    path("staff/", include("academics.urls_staff")),
+    path("staff/", include("exams.urls_faculty")),
+    path("exam/", include("exams.urls_student")),
+    path("django-admin/", admin.site.urls),
+]
