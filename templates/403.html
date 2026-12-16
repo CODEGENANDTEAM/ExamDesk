@@ -1,2 +1,7 @@
 {% extends "base.html" %}{% block title %}Not allowed{% endblock %}
-{% block content %}<div class="page-head"><h1>Not allowed</h1></div><p>You do not have access to this page.</p>{% endblock %}
+{% block content %}<div class="error-page">
+  <div class="code">ERROR 403</div>
+  <h1>Not allowed</h1>
+  <p>You do not have access to this page. If you think you should, ask your college admin.</p>
+  <div class="row"><a class="btn primary" href="{% url 'home' %}">Go to the start page</a></div>
+</div>{% endblock %}

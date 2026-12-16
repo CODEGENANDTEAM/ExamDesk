@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Exam locked{% endblock %}
+{% block content %}
+<div class="auth state-page">
+  <div class="eyebrow">{{ attempt.exam.title }} · {{ attempt.student.roll_no }}</div>
+  {% if locked %}
+  <h1 class="text-error">Your exam is locked</h1>
+  <div class="card stack">
+    <div class="notice error" role="alert">A violation was recorded and your exam was locked. Raise your hand: only your invigilator can unlock it. Your answers so far are saved.</div>
+    <p class="small muted">Your exam is still open on another PC. Once your invigilator unlocks it, continue there, or ask them to allow a move to this PC and sign in again.</p>
+    <a class="btn primary block" href="{% url 'exam_signin' %}">Back to sign-in</a>
+  </div>
+  {% else %}
+  <h1>Your exam was unlocked</h1>
+  <div class="card stack">
+    <div class="notice info" role="status">Your exam is open on another PC. Continue there, or ask your invigilator to allow a move to this PC, then sign in again.</div>
+    <a class="btn primary block" href="{% url 'exam_signin' %}">Back to sign-in</a>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

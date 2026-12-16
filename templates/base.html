@@ -13,10 +13,15 @@
 </head>
 <body class="{% block body_class %}{% endblock %}">
 {% block shell %}
-<header class="topbar">
+<a class="skip-link" href="#main">Skip to content</a>
+{% with has_drawer=user.is_authenticated %}
+<header class="topbar{% if has_drawer %} has-drawer{% endif %}">
   <a class="brand" href="{% url 'home' %}">ExamDesk</a>
-  <nav class="nav">
+  {% if has_drawer %}<button class="nav-toggle" type="button" aria-controls="site-nav" aria-expanded="false" aria-label="Open menu" data-nav-toggle><span class="burger" aria-hidden="true"></span></button>{% endif %}
+  <div class="nav-drawer" id="site-nav"{% if has_drawer %} data-nav-drawer aria-label="Menu"{% endif %}>
+    {% if has_drawer %}<div class="drawer-head"><span class="drawer-title">Menu</span><button class="nav-close" type="button" aria-label="Close menu" data-nav-close><span aria-hidden="true">&times;</span></button></div>{% endif %}
     {% if user.is_authenticated and user.is_staff_member %}
+    <nav class="nav" aria-label="Main">
       <a href="{% url 'staff_dashboard' %}">Exams</a>
       <a href="{% url 'question_list' %}">Question bank</a>
       {% if user.role == 'admin' %}
@@ -26,18 +31,21 @@
         <a href="{% url 'college_settings' %}">Settings</a>
         <a href="{% url 'audit_log' %}">Audit log</a>
       {% endif %}
-    {% endif %}
-  </nav>
-  <div class="who">
-    <button class="linklike" type="button" data-theme-toggle>Theme</button>
-    {% if user.is_authenticated %}
-      <span>{{ user.display_name }}{% if college %} · {{ college.name }}{% endif %}</span>
-      <form class="inline-form" method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="linklike" type="submit">Sign out</button></form>
-    {% endif %}
+    </nav>
+    {% else %}<span class="nav-fill"></span>{% endif %}
+    <div class="who">
+      <button class="btn ghost small theme-toggle" type="button" data-theme-toggle aria-label="Switch between light and dark theme"><span class="theme-icon" aria-hidden="true"></span><span>Theme</span></button>
+      {% if user.is_authenticated %}
+        <span class="who-name">{{ user.display_name }}{% if college %}<span class="muted"> · {{ college.name }}</span>{% endif %}</span>
+        <form class="inline-form" method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="btn ghost small" type="submit">Sign out</button></form>
+      {% endif %}
+    </div>
   </div>
+  {% if has_drawer %}<div class="nav-backdrop" data-nav-backdrop hidden></div>{% endif %}
 </header>
-<main class="page {% block page_class %}{% endblock %}">
-  {% if messages %}<div class="messages">{% for m in messages %}<div class="notice {{ m.tags }}">{{ m }}</div>{% endfor %}</div>{% endif %}
+{% endwith %}
+<main class="page {% block page_class %}{% endblock %}" id="main" tabindex="-1">
+  {% if messages %}<div class="messages" role="status">{% for m in messages %}<div class="notice {{ m.tags|default:'info' }}">{{ m }}</div>{% endfor %}</div>{% endif %}
   {% block content %}{% endblock %}
 </main>
 {% endblock %}

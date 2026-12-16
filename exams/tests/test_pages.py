@@ -50,3 +50,28 @@ class PageSmokeTests(ExamDeskTestCase):
         self.post_json("/exam/api/submit/")
         self.assertEqual(self.client.get("/exam/write/").status_code, 302)
         self.assertEqual(self.client.get("/exam/done/").status_code, 200)
+
+    def test_error_pages_render_clean(self):
+        from django.template.loader import render_to_string
+        from django.test import override_settings
+
+        request = Client().get("/").wsgi_request
+        for name in ("403.html", "404.html"):
+            body = render_to_string(name, request=request)
+            self.assertIn("error-page", body, name)
+            self.assertCspClean(body, name)
+        body = render_to_string("500.html")  # rendered without a request or context processors
+        self.assertIn("Something went wrong", body)
+        self.assertCspClean(body, "500.html")
+        with override_settings(DEBUG=False):
+            res = Client().get("/no-such-page/")
+        self.assertEqual(res.status_code, 404)
+        self.assertContains(res, "Page not found", status_code=404)
+
+    def test_staff_nav_drawer_markup(self):
+        c = Client()
+        c.force_login(self.admin)
+        body = c.get("/staff/").content.decode()
+        self.assertIn('aria-controls="site-nav"', body)
+        self.assertIn('aria-expanded="false"', body)
+        self.assertNotIn("data-nav-toggle", Client().get("/exam/").content.decode())  # students get no menu

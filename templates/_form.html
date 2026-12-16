@@ -1,11 +1,23 @@
-{% if form.non_field_errors %}<div class="notice error">{% for e in form.non_field_errors %}{{ e }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</div>{% endif %}
+{% if form.non_field_errors %}<div class="notice error" role="alert">{% for e in form.non_field_errors %}{{ e }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</div>{% endif %}
 {% for field in form %}{% if not field.is_hidden %}
-<div class="field">
-  {% if field.widget_type == 'checkboxselectmultiple' %}<span class="label">{{ field.label }}</span><div class="checks">{% for c in field %}<label>{{ c.tag }} {{ c.choice_label }}</label>{% empty %}<span class="muted small">None yet.</span>{% endfor %}</div>
-  {% elif field.widget_type == 'radioselect' %}<span class="label">{{ field.label }}</span><div class="radios">{% for c in field %}<label>{{ c.tag }} {{ c.choice_label }}</label>{% endfor %}</div>
-  {% elif field.widget_type == 'checkbox' %}<label>{{ field }} {{ field.label }}</label>
-  {% else %}{{ field.label_tag }}{{ field }}{% endif %}
-  {% if field.help_text %}<span class="help">{{ field.help_text }}</span>{% endif %}
+{% if field.widget_type == 'checkboxselectmultiple' or field.widget_type == 'radioselect' %}
+<fieldset class="field{% if field.field.required %} required{% endif %}{% if field.errors %} has-error{% endif %}"{% if field.help_text or field.errors %} aria-describedby="{% if field.help_text %}{{ field.auto_id }}_helptext{% endif %}{% if field.errors %} {{ field.auto_id }}_error{% endif %}"{% endif %}>
+  <legend class="label">{{ field.label }}</legend>
+  <div class="{% if field.widget_type == 'radioselect' %}radios{% else %}checks{% endif %}">{% for c in field %}<label class="check">{{ c.tag }} <span>{{ c.choice_label }}</span></label>{% empty %}<span class="muted small">None yet.</span>{% endfor %}</div>
+  {% if field.help_text %}<span class="help" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>{% endif %}
+  {{ field.errors }}
+</fieldset>
+{% elif field.widget_type == 'checkbox' %}
+<div class="field{% if field.errors %} has-error{% endif %}">
+  <label class="check" for="{{ field.id_for_label }}">{{ field }} <span>{{ field.label }}</span></label>
+  {% if field.help_text %}<span class="help" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>{% endif %}
   {{ field.errors }}
 </div>
+{% else %}
+<div class="field{% if field.field.required %} required{% endif %}{% if field.errors %} has-error{% endif %}">
+  <label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}
+  {% if field.help_text %}<span class="help" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>{% endif %}
+  {{ field.errors }}
+</div>
+{% endif %}
 {% else %}{{ field }}{% endif %}{% endfor %}

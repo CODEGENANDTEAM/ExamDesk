@@ -128,6 +128,19 @@ class Attempt(models.Model):
     def is_final(self) -> bool:
         return self.status == self.Status.SUBMITTED
 
+    STUDENT_SUBMIT_TEXT = {
+        "student": "You submitted it on time.",
+        "time_up": "It was submitted automatically when your time was up.",
+        "violations": "It was submitted automatically after violations were recorded.",
+        "faculty": "It was submitted by your invigilator.",
+        "exam_closed": "It was submitted when the exam was closed.",
+    }
+
+    @property
+    def submitted_how(self) -> str:
+        """How the attempt ended, worded for the student."""
+        return self.STUDENT_SUBMIT_TEXT.get(self.submit_reason, "")
+
 
 class AttemptQuestion(models.Model):
     """One drawn question, in this student's order, with this student's option order."""

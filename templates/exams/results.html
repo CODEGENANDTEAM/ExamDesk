@@ -19,7 +19,7 @@
     <td><span class="pill {{ r.status }}">{{ r.status }}</span></td>
     <td class="num">{% if r.score is not None %}{{ r.score }} / {{ r.total }}{% else %}–{% endif %}</td>
     <td class="num">{{ r.violations }}</td><td class="small">{{ r.submit_reason }}</td>
-    <td><a class="btn small" href="{% url 'attempt_detail' exam.pk r.student %}">Details</a></td>
-  </tr>{% endfor %}</tbody>
+    <td class="actions-cell"><a class="btn small" href="{% url 'attempt_detail' exam.pk r.student %}">Details</a></td>
+  </tr>{% empty %}<tr><td colspan="8" class="empty">No eligible students.</td></tr>{% endfor %}</tbody>
 </table></div>
 {% endblock %}

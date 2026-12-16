@@ -6,6 +6,7 @@ import hmac
 import random
 import secrets
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -28,7 +29,16 @@ class ExamError(Exception):
         self.message = message
 
 
-GENERIC_SIGNIN_ERROR = "Roll number, exam code or student ID is not correct."
+GENERIC_SIGNIN_ERROR = "We could not sign you in. Check the exam code, your roll number and your student ID (if your college gave you one)."
+ELSEWHERE_MESSAGE = (
+    "You are already signed in to this exam on another PC or browser. "
+    "Ask your invigilator to allow a move to this PC, then sign in here again."
+)
+EXAM_TZ = ZoneInfo("Asia/Kolkata")
+
+
+def opens_at_text(exam: Exam) -> str:
+    return f"{timezone.localtime(exam.starts_at, EXAM_TZ):%d %b %Y, %I:%M %p} IST"
 
 
 def hash_token(token: str) -> str:
@@ -129,9 +139,35 @@ def check_exam_window(exam: Exam, attempt: Attempt | None):
     if attempt is not None:
         return
     if exam.status != Exam.Status.PUBLISHED or now >= exam.ends_at:
-        raise ExamError("ended", "This exam has ended.")
+        raise ExamError("ended", "This exam has closed.")
     if now < exam.starts_at:
-        raise ExamError("not_open", f"This exam opens at {timezone.localtime(exam.starts_at):%d %b %Y, %I:%M %p}.")
+        raise ExamError("not_open", f"This exam opens at {opens_at_text(exam)}.")
+
+
+def signin_state(exam: Exam, student: Student, token: str | None) -> tuple[str, Attempt | None]:
+    """What a student with *proven* credentials should see next.
+
+    Returns ("submitted" | "locked" | "admit", attempt) or raises ExamError for
+    not_open / ended / elsewhere. Callers must only use this after
+    resolve_signin() succeeded: every state here is specific to the student.
+    """
+    attempt = exam.attempts.select_related("exam").filter(student=student).first()
+    if attempt is not None:
+        enforce_deadline(attempt)
+        attempt.refresh_from_db()
+        if attempt.is_final:
+            return "submitted", attempt
+    else:
+        check_exam_window(exam, None)
+        return "admit", None
+    if token and hmac.compare_digest(attempt.session_token_hash, hash_token(token)):
+        return "admit", attempt  # same browser: resume (the exam page shows a lock itself)
+    override = override_for(exam, student)
+    if override is not None and override.allow_move:
+        return "admit", attempt
+    if attempt.status == Attempt.Status.LOCKED:
+        return "locked", attempt
+    raise ExamError("elsewhere", ELSEWHERE_MESSAGE)
 
 
 def override_for(exam: Exam, student: Student) -> SeatOverride | None:
@@ -153,7 +189,7 @@ def admit(exam: Exam, student: Student, *, token: str, ip: str | None, device: d
                     attempt = create_attempt(exam, student, token_hash=token_hash, ip=ip)
             except IntegrityError as exc:
                 # Two browsers raced to start the same student's attempt; the other one won.
-                raise ExamError("elsewhere", "You are already signed in to this exam on another PC. Ask your invigilator to allow a move.") from exc
+                raise ExamError("elsewhere", ELSEWHERE_MESSAGE) from exc
             kind = Attendance.Kind.START
         elif attempt.is_final:
             raise ExamError("submitted", "You have already submitted this exam.")
@@ -166,7 +202,7 @@ def admit(exam: Exam, student: Student, *, token: str, ip: str | None, device: d
             override.save(update_fields=["allow_move"])
             kind = Attendance.Kind.MOVE
         else:
-            raise ExamError("elsewhere", "You are already signed in to this exam on another PC. Ask your invigilator to allow a move.")
+            raise ExamError("elsewhere", ELSEWHERE_MESSAGE)
         attempt.signin_ip = ip
         if device:
             attempt.pc_host = device.get("host", "")

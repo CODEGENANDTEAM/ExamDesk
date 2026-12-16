@@ -1,2 +1,7 @@
 {% extends "base.html" %}{% block title %}Not found{% endblock %}
-{% block content %}<div class="page-head"><h1>Not found</h1></div><p>That page does not exist, or it belongs to another college.</p>{% endblock %}
+{% block content %}<div class="error-page">
+  <div class="code">ERROR 404</div>
+  <h1>Page not found</h1>
+  <p>That page does not exist, or it belongs to another college. Check the address.</p>
+  <div class="row"><a class="btn primary" href="{% url 'home' %}">Go to the start page</a><a class="btn" href="{% url 'exam_signin' %}">Student sign-in</a></div>
+</div>{% endblock %}

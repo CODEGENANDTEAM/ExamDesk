@@ -3,16 +3,16 @@
 {% block content %}
 <div class="page-head"><div><div class="eyebrow">{{ college.name }}</div><h1>Question bank</h1></div>
   <div class="row"><a class="btn" href="{% url 'question_import' %}">Import CSV / Excel</a><a class="btn primary" href="{% url 'question_new' %}">Add question</a></div></div>
-<form method="get" class="row small">
+<form method="get" class="filter-bar" role="search">
   <label for="topic-filter">Topic</label>
   <select id="topic-filter" name="topic" data-autosubmit><option value="">All topics</option>{% for t in topics %}<option value="{{ t.pk }}"{% if selected == t.pk|stringformat:"s" %} selected{% endif %}>{{ t.name }} ({{ t.n }})</option>{% endfor %}</select>
-  <span class="muted">{{ page.paginator.count }} question{{ page.paginator.count|pluralize }}</span>
+  <span class="muted small">{{ page.paginator.count }} question{{ page.paginator.count|pluralize }}</span>
 </form>
 <div class="section">
 {% for q in page %}
   <div class="review-item">
-    <div class="row"><strong class="qtext spacer">{{ q.text }}</strong><a class="btn small" href="{% url 'question_edit' q.pk %}">Edit</a>
-      <form method="post" action="{% url 'question_delete' q.pk %}" class="inline-form" data-confirm="Remove this question from the bank?">{% csrf_token %}<button class="btn small danger" type="submit">Remove</button></form></div>
+    <div class="q-head"><strong class="qtext">{{ q.text }}</strong><div class="row"><a class="btn small" href="{% url 'question_edit' q.pk %}">Edit</a>
+      <form method="post" action="{% url 'question_delete' q.pk %}" class="inline-form" data-confirm="Remove this question from the bank?">{% csrf_token %}<button class="btn small danger" type="submit">Remove</button></form></div></div>
     <ol type="A">{% for o in q.options.all %}<li{% if o.is_correct %} class="correct"{% endif %}>{{ o.text }}</li>{% endfor %}</ol>
     <div class="small muted">{% for t in q.topics.all %}<span class="pill">{{ t.name }}</span> {% endfor %}</div>
   </div>

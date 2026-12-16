@@ -3,10 +3,10 @@
 {% block content %}
 <div class="page-head"><div><div class="eyebrow">{{ college.name }}</div><h1>Classes and batches</h1></div></div>
 <div class="grid-2">
-  <table>
+  <div class="table-wrap"><table>
     <thead><tr><th>Class / batch</th><th class="num">Students</th><th></th></tr></thead>
-    <tbody>{% for c in classes %}<tr><td>{{ c.name }}</td><td class="num">{{ c.n }}</td><td><a class="btn small" href="{% url 'class_edit' c.pk %}">Edit</a> <a class="btn small" href="{% url 'student_list' %}?class={{ c.pk }}">Students</a></td></tr>{% empty %}<tr><td colspan="3" class="muted">No classes yet. Add one, or import students with a class column.</td></tr>{% endfor %}</tbody>
-  </table>
-  <form method="post" class="form card">{% csrf_token %}<h2>Add a class</h2>{% include "_form.html" %}<button class="btn primary" type="submit">Add</button></form>
+    <tbody>{% for c in classes %}<tr><td>{{ c.name }}</td><td class="num">{{ c.n }}</td><td class="actions-cell"><div class="row"><a class="btn small" href="{% url 'class_edit' c.pk %}">Edit</a><a class="btn small" href="{% url 'student_list' %}?class={{ c.pk }}">Students</a></div></td></tr>{% empty %}<tr><td colspan="3" class="empty">No classes yet. Add one, or import students with a class column.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <form method="post" class="form card">{% csrf_token %}<h2>Add a class</h2>{% include "_form.html" %}<div class="form-actions"><button class="btn primary" type="submit">Add class</button></div></form>
 </div>
 {% endblock %}

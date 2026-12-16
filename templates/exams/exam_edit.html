@@ -6,6 +6,6 @@
   {% include "_form.html" %}
   <datalist id="question-counts">{% for n in counts %}<option value="{{ n }}">{% endfor %}</datalist>
   <p class="small muted">Each student gets their own random draw from the selected topics (all topics when none is ticked), in their own order, with options shuffled. Times are India Standard Time.</p>
-  <div class="row"><button class="btn primary" type="submit">Save draft</button><a class="btn" href="{% if exam %}{% url 'exam_detail' exam.pk %}{% else %}{% url 'staff_dashboard' %}{% endif %}">Cancel</a></div>
+  <div class="form-actions"><button class="btn primary" type="submit">Save draft</button><a class="btn" href="{% if exam %}{% url 'exam_detail' exam.pk %}{% else %}{% url 'staff_dashboard' %}{% endif %}">Cancel</a></div>
 </form>
 {% endblock %}

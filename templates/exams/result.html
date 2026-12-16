@@ -3,6 +3,7 @@
 {% block content %}
 <div class="page-head"><div><div class="eyebrow">{{ attempt.student.roll_no }} · {{ attempt.student.name }}</div><h1>{{ attempt.exam.title }}</h1></div>
   <form method="post" action="{% url 'exam_signout' %}">{% csrf_token %}<button class="btn" type="submit">Sign out</button></form></div>
+{% if again %}<div class="notice info section-tight" role="status"><strong>You have already submitted this exam</strong> on {{ attempt.submitted_at|date:"d M Y, h:i A" }} IST. {{ attempt.submitted_how }}</div>{% endif %}
 <div class="figures"><div class="figure"><div class="value">{{ attempt.score }} / {{ attempt.total }}</div><div class="label">score</div></div>
   <div class="figure"><div class="value">{{ attempt.get_submit_reason_display }}</div><div class="label">submitted {{ attempt.submitted_at|date:"d M H:i" }}</div></div></div>
 <div class="section">{% for item in items %}

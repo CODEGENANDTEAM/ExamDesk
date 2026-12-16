@@ -1,10 +1,21 @@
 {% extends "base.html" %}
-{% block title %}Submitted{% endblock %}
+{% block title %}{% if again %}Already submitted{% else %}Submitted{% endif %}{% endblock %}
 {% block content %}
-<div class="auth">
-  <h1>Exam submitted</h1>
-  {% if attempt %}<p>{{ attempt.exam.title }} · {{ attempt.student.roll_no }}</p><p class="muted small section">{{ attempt.get_submit_reason_display }} at {{ attempt.submitted_at|date:"H:i:s" }} IST.</p>
-  {% if results_visible %}<p class="section"><a class="btn primary" href="{% url 'exam_result' %}">See result</a></p>{% else %}<p class="section">Your result appears here when your faculty publishes it: sign in again with the same exam code.</p>{% endif %}{% endif %}
-  <form method="post" action="{% url 'exam_signout' %}" class="section">{% csrf_token %}<button class="btn" type="submit">Sign out</button></form>
+<div class="auth state-page">
+  <div class="eyebrow">{{ attempt.exam.title }} · {{ attempt.student.roll_no }}</div>
+  <h1>{% if again %}You have already submitted this exam{% else %}Exam submitted{% endif %}</h1>
+  <div class="card stack">
+    <dl class="facts">
+      <div><dt>Submitted</dt><dd>{{ attempt.submitted_at|date:"d M Y, h:i A" }} IST</dd></div>
+      <div><dt>How</dt><dd>{{ attempt.submitted_how }}</dd></div>
+    </dl>
+    {% if results_visible %}
+      <div class="notice success" role="status">Your result is published.</div>
+      <a class="btn primary block" href="{% url 'exam_result' %}">See your result</a>
+    {% else %}
+      <div class="notice info" role="status">Your result will appear here once your faculty publishes it. Sign in again later with the same exam code to see it.</div>
+    {% endif %}
+    <form method="post" action="{% url 'exam_signout' %}">{% csrf_token %}<button class="btn block" type="submit">Sign out</button></form>
+  </div>
 </div>
 {% endblock %}

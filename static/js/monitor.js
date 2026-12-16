@@ -178,18 +178,19 @@
     } else if (action === "allow_move") {
       if (!window.confirm("Allow " + who + " to sign in on another PC? The current PC loses the exam.")) return;
     }
-    b.disabled = true;
+    window.ExamDesk.busy(b, true);
     window.ExamDesk.postForm(actionTpl.replace("/0/", "/" + id + "/"), payload).then(function (res) {
+      window.ExamDesk.busy(b, false);
       if (res.row) upsert(res.row);
-      if (!res.ok) { window.alert(res.error || "Action failed."); b.disabled = false; }
-    }).catch(function () { b.disabled = false; window.alert("Network error."); });
+      if (!res.ok) window.alert(res.error || "Action failed.");
+    }).catch(function () { window.ExamDesk.busy(b, false); window.alert("Network error."); });
   });
 
   document.getElementById("filters").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-filter]");
     if (!b) return;
     filter = b.getAttribute("data-filter");
-    document.querySelectorAll("#filters button").forEach(function (x) { x.classList.toggle("on", x === b); });
+    document.querySelectorAll("#filters button").forEach(function (x) { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
     renderAll();
   });
 

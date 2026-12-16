@@ -144,19 +144,31 @@ def signin_api(request):
             rate_hit(roll_key, settings.SIGNIN_RATE_PER_ROLL)
         return _error(exc.code, exc.message, 403 if exc.code == "network" else 400)
 
-    existing = exam.attempts.filter(student=student).first()
-    if existing is not None:
-        services.enforce_deadline(existing)
-    if existing is not None and existing.is_final:
-        if services.results_visible(exam):
-            request.session[RESULT] = existing.pk
-            return JsonResponse({"ok": True, "next": "/exam/result/"})
-        return _error("submitted", "You have already submitted this exam. Results are not published yet.")
-
+    # Credentials are proven from here on: only now may the reply be specific
+    # to this student (submitted, locked, not open yet, closed, elsewhere).
+    token = (request.session.get(SEAT_TOKENS) or {}).get(str(exam.pk))
     try:
-        services.check_exam_window(exam, existing)
+        state, existing = services.signin_state(exam, student, token)
     except ExamError as exc:
-        return _error(exc.code, exc.message)
+        if exc.code == "elsewhere":
+            SignInLog.objects.create(exam=exam, student=student, ip=ip, reason=exc.code)
+            broadcast.student_changed(exam, student)
+            return _error(exc.code, exc.message, 409)
+        extra = {}
+        if exc.code == "not_open":
+            extra = {"opens_at": exam.starts_at.isoformat(), "opens_in": max(0, int((exam.starts_at - timezone.now()).total_seconds()))}
+        return _error(exc.code, exc.message, **extra)
+    if state in ("submitted", "locked"):
+        request.session.cycle_key()
+        request.session[RESULT] = existing.pk
+        request.session.pop(PENDING, None)
+        if state == "submitted":
+            request.session.pop(SEAT, None)
+        if state == "locked":
+            return JsonResponse({"ok": True, "state": "locked", "next": "/exam/locked/"})
+        if services.results_visible(exam):
+            return JsonResponse({"ok": True, "state": "submitted", "next": "/exam/result/"})
+        return JsonResponse({"ok": True, "state": "submitted", "next": "/exam/done/"})
 
     override = services.override_for(exam, student)
     if exam.college.requires_attestation and not (override and override.allow_unverified):
@@ -341,14 +353,44 @@ def api_submit(request, attempt):
     return JsonResponse({**state_payload(attempt), "next": "/exam/done/"})
 
 
+def _proven_attempt(request) -> Attempt | None:
+    """The attempt this browser proved credentials for (set by signin_api only)."""
+    attempt_id = request.session.get(RESULT)
+    if not attempt_id:
+        return None
+    return Attempt.objects.select_related("exam__college", "student").filter(pk=attempt_id).first()
+
+
 def done_page(request):
     attempt = current_attempt(request)
     if attempt is not None and not attempt.is_final:
         services.enforce_deadline(attempt)
         if not attempt.is_final:
             return redirect("exam_write")
-    visible = attempt is not None and attempt.is_final and services.results_visible(attempt.exam)
-    return render(request, "exams/done.html", {"attempt": attempt, "results_visible": visible})
+    again = False
+    if attempt is None:
+        attempt = _proven_attempt(request)
+        again = attempt is not None
+        if attempt is not None and not attempt.is_final:
+            services.enforce_deadline(attempt)
+            if not attempt.is_final:
+                return redirect("exam_locked" if attempt.status == Attempt.Status.LOCKED else "exam_signin")
+    elif request.session.get(RESULT) == attempt.pk:
+        again = True
+    if attempt is None:
+        return redirect("exam_signin")
+    visible = services.results_visible(attempt.exam)
+    return render(request, "exams/done.html", {"attempt": attempt, "results_visible": visible, "again": again})
+
+
+def locked_page(request):
+    """A locked attempt, seen from a browser that is not holding the seat."""
+    attempt = _proven_attempt(request)
+    if attempt is None:
+        return redirect("exam_signin")
+    if services.enforce_deadline(attempt):
+        return redirect("exam_done")
+    return render(request, "exams/locked.html", {"attempt": attempt, "locked": attempt.status == Attempt.Status.LOCKED})
 
 
 def result_page(request):
@@ -376,4 +418,4 @@ def result_page(request):
                 "is_correct": bool(item.selected and item.selected.is_correct),
             }
         )
-    return render(request, "exams/result.html", {"attempt": attempt, "items": items, "now": timezone.now()})
+    return render(request, "exams/result.html", {"attempt": attempt, "items": items, "now": timezone.now(), "again": bool(attempt_id)})

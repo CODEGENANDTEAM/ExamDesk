@@ -11,7 +11,7 @@
     <td class="num">{{ e.num_questions }}</td>
     <td><span class="pill {{ e.status }}">{{ e.get_status_display }}</span></td>
     <td class="mono">{{ e.code|default:"" }}</td>
-    <td>{% if e.status != 'draft' %}<a class="btn small" href="{% url 'exam_monitor' e.pk %}">Monitor</a> <a class="btn small" href="{% url 'exam_results' e.pk %}">Results</a>{% endif %}</td>
-  </tr>{% empty %}<tr><td colspan="7" class="muted">No exams yet. Add questions to the bank, then create an exam.</td></tr>{% endfor %}</tbody>
+    <td class="actions-cell">{% if e.status != 'draft' %}<div class="row"><a class="btn small" href="{% url 'exam_monitor' e.pk %}">Monitor</a><a class="btn small" href="{% url 'exam_results' e.pk %}">Results</a></div>{% else %}<a class="btn small" href="{% url 'exam_detail' e.pk %}">Open draft</a>{% endif %}</td>
+  </tr>{% empty %}<tr><td colspan="7" class="empty">No exams yet. Add questions to the bank, then create an exam.</td></tr>{% endfor %}</tbody>
 </table></div>
 {% endblock %}

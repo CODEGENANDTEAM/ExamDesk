@@ -30,6 +30,11 @@ class StudentForm(forms.ModelForm):
         model = Student
         fields = ["roll_no", "name", "class_group", "student_id", "is_active"]
         labels = {"class_group": "Class / batch", "student_id": "Student ID (optional, college-issued)"}
+        widgets = {
+            "roll_no": forms.TextInput(attrs={"autocomplete": "off", "autocapitalize": "characters", "spellcheck": "false"}),
+            "name": forms.TextInput(attrs={"autocomplete": "off"}),
+            "student_id": forms.TextInput(attrs={"autocomplete": "off", "autocapitalize": "characters", "spellcheck": "false"}),
+        }
 
     def __init__(self, *args, college=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -50,7 +55,10 @@ class StudentForm(forms.ModelForm):
 
 class ImportForm(forms.Form):
     file = forms.FileField(required=False, help_text=".csv or .xlsx, up to 2 MB")
-    sheet_url = forms.URLField(required=False, label="or Google Sheets link", assume_scheme="https")
+    sheet_url = forms.URLField(
+        required=False, label="or Google Sheets link", assume_scheme="https",
+        widget=forms.URLInput(attrs={"inputmode": "url", "autocomplete": "off", "placeholder": "https://docs.google.com/spreadsheets/d/…"}),
+    )
 
     def clean(self):
         data = super().clean()

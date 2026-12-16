@@ -44,12 +44,12 @@ class CollegeSettingsForm(forms.ModelForm):
 
 
 class StaffCreateForm(forms.Form):
-    username = forms.CharField(max_length=150)
-    first_name = forms.CharField(max_length=150, label="First name")
-    last_name = forms.CharField(max_length=150, required=False, label="Last name")
-    email = forms.EmailField(required=False)
+    username = forms.CharField(max_length=150, widget=forms.TextInput(attrs={"autocomplete": "off", "autocapitalize": "none", "spellcheck": "false"}))
+    first_name = forms.CharField(max_length=150, label="First name", widget=forms.TextInput(attrs={"autocomplete": "off"}))
+    last_name = forms.CharField(max_length=150, required=False, label="Last name", widget=forms.TextInput(attrs={"autocomplete": "off"}))
+    email = forms.EmailField(required=False, widget=forms.EmailInput(attrs={"autocomplete": "off"}))
     role = forms.ChoiceField(choices=Role.choices, initial=Role.FACULTY)
-    password = forms.CharField(widget=forms.PasswordInput(render_value=False), help_text="At least 10 characters.")
+    password = forms.CharField(widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "new-password"}), help_text="At least 10 characters.")
 
     def clean_username(self):
         username = self.cleaned_data["username"].strip()
@@ -65,7 +65,7 @@ class StaffCreateForm(forms.Form):
 
 
 class SetPasswordSimpleForm(forms.Form):
-    password = forms.CharField(widget=forms.PasswordInput(render_value=False), label="New password")
+    password = forms.CharField(widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "new-password", "autofocus": True}), label="New password")
 
     def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)

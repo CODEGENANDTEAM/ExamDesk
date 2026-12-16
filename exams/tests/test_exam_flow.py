@@ -151,7 +151,7 @@ class AutosaveAndGradingTests(ExamDeskTestCase):
         self.assertEqual(self.client.get("/exam/api/q/1/").status_code, 409)
         # Signing in again does not reopen it.
         res = self.signin(client=Client())
-        self.assertEqual(res.json()["error"], "submitted")
+        self.assertEqual(res.json()["state"], "submitted")
 
 
 class TimerTests(ExamDeskTestCase):
@@ -236,7 +236,8 @@ class ResultsTests(ExamDeskTestCase):
         self.assertEqual(self.client.get("/exam/result/").status_code, 302)
         c = Client()
         res = self.signin(client=c)
-        self.assertEqual(res.json()["error"], "submitted")
+        self.assertEqual(res.json()["state"], "submitted")
+        self.assertEqual(c.get("/exam/result/").status_code, 302)  # not published yet
         services.close_exam(self.exam)
         self.exam.refresh_from_db()
         self.exam.results_published = True

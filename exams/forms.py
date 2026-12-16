@@ -22,8 +22,9 @@ class ExamForm(forms.ModelForm):
             "topics": forms.CheckboxSelectMultiple,
             "starts_at": DateTimeLocalInput(),
             "ends_at": DateTimeLocalInput(),
-            "num_questions": forms.NumberInput(attrs={"min": 1, "list": "question-counts"}),
-            "duration_minutes": forms.NumberInput(attrs={"min": 1, "max": 600}),
+            "title": forms.TextInput(attrs={"autocomplete": "off"}),
+            "num_questions": forms.NumberInput(attrs={"min": 1, "list": "question-counts", "inputmode": "numeric"}),
+            "duration_minutes": forms.NumberInput(attrs={"min": 1, "max": 600, "inputmode": "numeric"}),
         }
         labels = {
             "num_questions": "Questions per student",

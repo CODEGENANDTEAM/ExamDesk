@@ -7,6 +7,7 @@ urlpatterns = [
     path("signout/", v.signout, name="exam_signout"),
     path("write/", v.write_page, name="exam_write"),
     path("done/", v.done_page, name="exam_done"),
+    path("locked/", v.locked_page, name="exam_locked"),
     path("result/", v.result_page, name="exam_result"),
     path("api/signin/", v.signin_api, name="exam_api_signin"),
     path("api/signin/attest/", v.signin_attest, name="exam_api_signin_attest"),

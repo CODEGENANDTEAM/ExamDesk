@@ -403,21 +403,30 @@
     var answered = Object.keys(state.answered).filter(function (k) { return state.answered[k]; }).length;
     var ov = document.createElement("div");
     ov.className = "overlay";
-    var h = document.createElement("h1"); h.textContent = "Submit your exam?";
+    ov.setAttribute("role", "dialog");
+    ov.setAttribute("aria-modal", "true");
+    ov.setAttribute("aria-labelledby", "confirm-title");
+    var h = document.createElement("h1"); h.id = "confirm-title"; h.textContent = "Submit your exam?";
     var p = document.createElement("p"); p.textContent = "You answered " + answered + " of " + state.total + " questions. After submitting you cannot change any answer.";
-    var row = document.createElement("div"); row.className = "row"; row.style.justifyContent = "center";
-    var yes = document.createElement("button"); yes.className = "btn primary big"; yes.textContent = "Yes, submit";
-    var no = document.createElement("button"); no.className = "btn big"; no.textContent = "Go back";
+    var row = document.createElement("div"); row.className = "row center";
+    var yes = document.createElement("button"); yes.type = "button"; yes.className = "btn primary big"; yes.textContent = "Yes, submit";
+    var no = document.createElement("button"); no.type = "button"; no.className = "btn big"; no.textContent = "Go back";
     row.appendChild(no); row.appendChild(yes);
     ov.appendChild(h); ov.appendChild(p); ov.appendChild(row);
     document.body.appendChild(ov);
+    no.focus();
     no.addEventListener("click", function () { ov.remove(); });
     yes.addEventListener("click", function () {
-      yes.disabled = true;
+      if (yes.disabled) return;
+      yes.disabled = true; no.disabled = true;
+      yes.classList.add("is-loading"); yes.setAttribute("aria-busy", "true");
       var waitFlush = function (n) {
         if (Object.keys(pending).length && n > 0) { flush(); return setTimeout(function () { waitFlush(n - 1); }, 500); }
         api("POST", "/exam/api/submit/", {}).then(function (res) { ov.remove(); applyState(res); })
-          .catch(function () { yes.disabled = false; setSaveState("Offline: submit not sent", true); });
+          .catch(function () {
+            yes.disabled = false; no.disabled = false; yes.classList.remove("is-loading"); yes.removeAttribute("aria-busy");
+            setSaveState("Offline: submit not sent", true);
+          });
       };
       waitFlush(20);
     });

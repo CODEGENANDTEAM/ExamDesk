@@ -7,7 +7,7 @@
   <tbody>
   {% for e in page %}
     <tr><td class="mono">{{ e.created_at|date:"d M Y H:i:s" }}</td><td>{{ e.actor.username|default:"-" }}</td><td class="mono">{{ e.action }}</td><td>{{ e.target }}</td><td class="mono small">{{ e.detail }}</td><td class="mono">{{ e.ip|default:"" }}</td></tr>
-  {% empty %}<tr><td colspan="6" class="muted">Nothing recorded yet.</td></tr>{% endfor %}
+  {% empty %}<tr><td colspan="6" class="empty">Nothing recorded yet.</td></tr>{% endfor %}
   </tbody>
 </table></div>
 {% include "_pager.html" %}
