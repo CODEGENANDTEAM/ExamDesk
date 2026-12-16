@@ -1,0 +1,87 @@
+{% extends "base.html" %}{% load static ui %}
+{% block html_attrs %} data-theme-pref="staff"{% endblock %}
+{% block body %}
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="app">
+  <aside class="sidebar" id="sidebar" aria-label="Primary navigation" data-drawer>
+    <div class="sidebar-head">
+      <a class="brand" href="{% url 'staff_dashboard' %}">ExamDesk</a>
+      <button class="icon-button menu-close" type="button" data-drawer-close aria-label="Close menu">{% icon "x" %}</button>
+    </div>
+    <div class="college-chip"><strong>{{ college.name }}</strong><span>{% if user.is_college_admin %}College administration{% else %}Faculty workspace{% endif %}</span></div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-group">
+        <a class="nav-link" href="{% url 'staff_dashboard' %}" data-nav-exact>{% icon "dashboard" %}<span>Dashboard</span></a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-label">Examinations</div>
+        <a class="nav-link" href="{% url 'exam_list' %}">{% icon "exam" %}<span>Examinations</span></a>
+        <a class="nav-link" href="{% url 'exam_list' %}?view=live">{% icon "monitor" %}<span>Live sessions</span>{% if live_exam_count %}<span class="badge">{{ live_exam_count }}</span>{% endif %}</a>
+        <a class="nav-link" href="{% url 'question_list' %}">{% icon "bank" %}<span>Question bank</span></a>
+        <a class="nav-link" href="{% url 'exam_list' %}?view=past">{% icon "history" %}<span>History</span></a>
+      </div>
+      {% if user.is_college_admin %}
+      <div class="nav-group">
+        <div class="nav-group-label">Academics</div>
+        <a class="nav-link" href="{% url 'student_list' %}">{% icon "students" %}<span>Students</span></a>
+        <a class="nav-link" href="{% url 'class_list' %}">{% icon "classes" %}<span>Classes</span></a>
+        <a class="nav-link" href="{% url 'department_list' %}">{% icon "building" %}<span>Departments</span></a>
+        <a class="nav-link" href="{% url 'subject_list' %}">{% icon "layers" %}<span>Subjects</span></a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-label">Administration</div>
+        <a class="nav-link" href="{% url 'staff_list' %}">{% icon "faculty" %}<span>Faculty</span></a>
+        <a class="nav-link" href="{% url 'permission_list' %}">{% icon "shield" %}<span>Exam permissions</span></a>
+        <a class="nav-link" href="{% url 'lab_pc_list' %}">{% icon "pc" %}<span>Lab computers</span></a>
+        <a class="nav-link" href="{% url 'audit_log' %}" data-nav-also="/college/audit/">{% icon "audit" %}<span>Audit log</span></a>
+      </div>
+      {% endif %}
+    </nav>
+    <div class="sidebar-foot">
+      {% if user.is_college_admin %}<a class="nav-link" href="{% url 'college_settings' %}">{% icon "settings" %}<span>Settings</span></a>{% endif %}
+      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="nav-link" type="submit">{% icon "logout" %}<span>Log out</span></button></form>
+    </div>
+  </aside>
+  <div class="drawer-backdrop" data-drawer-backdrop hidden></div>
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-button menu-toggle" type="button" data-drawer-open aria-controls="sidebar" aria-expanded="false" aria-label="Open menu">{% icon "menu" %}</button>
+      <button class="command-trigger" type="button" data-palette-open aria-haspopup="dialog" aria-label="Search or jump to (Ctrl+K)">{% icon "search" "sm" %}<span>Type a command or search…</span><kbd>Ctrl K</kbd></button>
+      <div class="topbar-actions">
+        <button class="icon-button" type="button" data-theme-toggle aria-label="Switch to dark theme" data-label-light="Switch to dark theme" data-label-dark="Switch to light theme">{% icon "moon" "theme-icon-light" %}{% icon "sun" "theme-icon-dark" %}</button>
+        <div class="has-menu" data-notifications="{% url 'staff_notifications' %}">
+          <button class="icon-button" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="notif-menu" aria-label="Security alerts" data-menu-button>{% icon "bell" %}<span class="dot" data-notif-count hidden></span></button>
+          <div class="menu notif-menu" id="notif-menu" role="region" aria-label="Security alerts" hidden>
+            <div class="menu-head"><strong>Security alerts</strong><span>Last 24 hours</span></div>
+            <div class="notif-list" data-notif-list><div class="empty compact"><span>Loading…</span></div></div>
+          </div>
+        </div>
+        <div class="has-menu">
+          <button class="avatar-button" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="user-menu" data-menu-button>
+            <span class="avatar" aria-hidden="true">{{ user|initials }}</span>
+            <span class="who"><strong>{{ user.display_name }}</strong><span>{{ user.get_role_display }}</span></span>
+            <span class="sr-only">Account menu</span>
+          </button>
+          <div class="menu" id="user-menu" hidden>
+            <div class="menu-head"><strong>{{ user.display_name }}</strong><span>{{ user.username }} · {{ user.get_role_display }}</span></div>
+            {% if user.is_college_admin %}<a class="menu-item" href="{% url 'college_settings' %}">{% icon "settings" %}College settings</a>
+            <a class="menu-item" href="{% url 'audit_log' %}">{% icon "audit" %}Audit log</a>{% endif %}
+            <a class="menu-item" href="{% url 'exam_signin' %}">{% icon "user" %}Student sign-in page</a>
+            <div class="menu-sep"></div>
+            <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="menu-item" type="submit">{% icon "logout" %}Log out</button></form>
+          </div>
+        </div>
+      </div>
+    </header>
+    <main class="content{% block content_class %}{% endblock %}" id="main" tabindex="-1">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+<dialog class="dialog palette" id="palette" aria-label="Search and jump to" data-search="{% url 'command_search' %}">
+  <div class="palette-input">{% icon "search" %}<input type="search" placeholder="Search pages, examinations{% if user.is_college_admin %}, students (name or roll no){% endif %}…" aria-label="Search" aria-controls="palette-results" aria-autocomplete="list" autocomplete="off" spellcheck="false" data-palette-input></div>
+  <div class="palette-results" id="palette-results" role="listbox" aria-label="Results" data-palette-results></div>
+  <div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> to move</span><span><kbd>Enter</kbd> to open</span><span><kbd>Esc</kbd> to close</span></div>
+</dialog>
+{% include "_messages.html" %}
+{% endblock %}

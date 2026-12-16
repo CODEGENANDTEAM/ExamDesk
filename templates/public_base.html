@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% load static ui %}
+{% block html_attrs %} data-theme-lock="light"{% endblock %}
+{% block body %}
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="student-shell">
+  <header class="student-bar">
+    <a class="brand" href="{% url 'home' %}">ExamDesk</a>
+    {% block bar_right %}{% endblock %}
+  </header>
+  <main class="{% block main_class %}student-main{% endblock %}" id="main" tabindex="-1">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="student-foot"><span>ExamDesk · secure examinations</span><span>{% block foot_right %}Times are India Standard Time (IST){% endblock %}</span></footer>
+</div>
+{% include "_messages.html" %}
+{% endblock %}

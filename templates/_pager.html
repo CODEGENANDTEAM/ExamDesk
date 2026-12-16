@@ -1,5 +1,7 @@
-{% if page.has_other_pages %}<div class="row section small">
-  {% if page.has_previous %}<a class="btn small" href="?{% if selected %}{{ filter_name|default:'class' }}={{ selected }}&{% endif %}page={{ page.previous_page_number }}">Previous</a>{% endif %}
-  <span class="muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
-  {% if page.has_next %}<a class="btn small" href="?{% if selected %}{{ filter_name|default:'class' }}={{ selected }}&{% endif %}page={{ page.next_page_number }}">Next</a>{% endif %}
-</div>{% endif %}
+{% load ui %}{% if page.has_other_pages %}<nav class="pagination" aria-label="Pages">
+  <span>Page {{ page.number }} of {{ page.paginator.num_pages }} · {{ page.paginator.count }} total</span>
+  <span class="pages">
+    {% if page.has_previous %}<a class="btn sm" href="?{% if qs %}{{ qs }}&amp;{% endif %}page={{ page.previous_page_number }}" rel="prev">{% icon "chevron-left" %}Previous</a>{% else %}<span class="btn sm" aria-disabled="true">{% icon "chevron-left" %}Previous</span>{% endif %}
+    {% if page.has_next %}<a class="btn sm" href="?{% if qs %}{{ qs }}&amp;{% endif %}page={{ page.next_page_number }}" rel="next">Next{% icon "chevron-right" %}</a>{% else %}<span class="btn sm" aria-disabled="true">Next{% icon "chevron-right" %}</span>{% endif %}
+  </span>
+</nav>{% endif %}

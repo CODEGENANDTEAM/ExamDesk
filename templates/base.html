@@ -1,55 +1,23 @@
 {% load static %}<!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="light"{% block html_attrs %}{% endblock %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <meta name="referrer" content="same-origin">
+  <meta name="color-scheme" content="light dark">
   <title>{% block title %}ExamDesk{% endblock %} · ExamDesk</title>
   <link rel="icon" href="{% static 'img/examdesk-mark.svg' %}" type="image/svg+xml">
+  <link rel="preload" href="{% static 'fonts/InterTight-Variable-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{% static 'fonts/InstrumentSerif-Regular-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
   <script src="{% static 'js/theme.js' %}"></script>
   {% block head %}{% endblock %}
 </head>
-<body class="{% block body_class %}{% endblock %}">
-{% block shell %}
-<a class="skip-link" href="#main">Skip to content</a>
-{% with has_drawer=user.is_authenticated %}
-<header class="topbar{% if has_drawer %} has-drawer{% endif %}">
-  <a class="brand" href="{% url 'home' %}">ExamDesk</a>
-  {% if has_drawer %}<button class="nav-toggle" type="button" aria-controls="site-nav" aria-expanded="false" aria-label="Open menu" data-nav-toggle><span class="burger" aria-hidden="true"></span></button>{% endif %}
-  <div class="nav-drawer" id="site-nav"{% if has_drawer %} data-nav-drawer aria-label="Menu"{% endif %}>
-    {% if has_drawer %}<div class="drawer-head"><span class="drawer-title">Menu</span><button class="nav-close" type="button" aria-label="Close menu" data-nav-close><span aria-hidden="true">&times;</span></button></div>{% endif %}
-    {% if user.is_authenticated and user.is_staff_member %}
-    <nav class="nav" aria-label="Main">
-      <a href="{% url 'staff_dashboard' %}">Exams</a>
-      <a href="{% url 'question_list' %}">Question bank</a>
-      {% if user.role == 'admin' %}
-        <a href="{% url 'student_list' %}">Students</a>
-        <a href="{% url 'class_list' %}">Classes</a>
-        <a href="{% url 'staff_list' %}">Faculty</a>
-        <a href="{% url 'college_settings' %}">Settings</a>
-        <a href="{% url 'audit_log' %}">Audit log</a>
-      {% endif %}
-    </nav>
-    {% else %}<span class="nav-fill"></span>{% endif %}
-    <div class="who">
-      <button class="btn ghost small theme-toggle" type="button" data-theme-toggle aria-label="Switch between light and dark theme"><span class="theme-icon" aria-hidden="true"></span><span>Theme</span></button>
-      {% if user.is_authenticated %}
-        <span class="who-name">{{ user.display_name }}{% if college %}<span class="muted"> · {{ college.name }}</span>{% endif %}</span>
-        <form class="inline-form" method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="btn ghost small" type="submit">Sign out</button></form>
-      {% endif %}
-    </div>
-  </div>
-  {% if has_drawer %}<div class="nav-backdrop" data-nav-backdrop hidden></div>{% endif %}
-</header>
-{% endwith %}
-<main class="page {% block page_class %}{% endblock %}" id="main" tabindex="-1">
-  {% if messages %}<div class="messages" role="status">{% for m in messages %}<div class="notice {{ m.tags|default:'info' }}">{{ m }}</div>{% endfor %}</div>{% endif %}
-  {% block content %}{% endblock %}
-</main>
-{% endblock %}
+<body class="{% block body_class %}{% endblock %}" data-icons="{% static 'img/icons.svg' %}">
+{% block body %}{% endblock %}
 <script src="{% static 'js/app.js' %}"></script>
+<script src="{% static 'js/components.js' %}"></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

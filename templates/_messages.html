@@ -1,0 +1,1 @@
+{% load ui %}<div class="toast-region" id="toasts" role="status" aria-live="polite">{% for m in messages %}<div class="toast {{ m.tags|default:'info' }}" data-autohide><span class="msg">{{ m }}</span><button class="icon-button" type="button" data-dismiss aria-label="Dismiss">{% icon "x" "sm" %}</button></div>{% endfor %}</div>

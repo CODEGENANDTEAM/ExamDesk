@@ -1,0 +1,24 @@
+{% load ui %}{% with kind=field|widget_kind %}{% if field.is_hidden %}{{ field }}{% elif kind == "checkbox" %}
+<label class="switch-row{% if field.errors %} has-error{% endif %}" for="{{ field.id_for_label }}">
+  <span class="text"><strong>{{ field.label }}</strong>{% if field.help_text %}<span id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>{% endif %}</span>
+  <input type="checkbox" class="switch" name="{{ field.html_name }}" id="{{ field.id_for_label }}"{% if field.value %} checked{% endif %}{% if field.help_text %} aria-describedby="{{ field.auto_id }}_helptext"{% endif %}>
+</label>{{ field.errors }}
+{% elif kind == "checkboxes" or kind == "radios" %}
+<fieldset class="field{% if field.field.required %} required{% endif %}{% if field.errors %} has-error{% endif %}{% if wide %} span-2{% endif %}"{% if field.help_text or field.errors %} aria-describedby="{% if field.help_text %}{{ field.auto_id }}_helptext{% endif %}{% if field.errors %} {{ field.auto_id }}_error{% endif %}"{% endif %}>
+  <legend>{{ field.label }}</legend>
+  <div class="{% if kind == 'radios' %}radios{% else %}checks{% endif %}">{% for c in field %}<label class="check">{{ c.tag }}<span>{{ c.choice_label }}</span></label>{% empty %}<span class="muted small">Nothing to choose from yet.</span>{% endfor %}</div>
+  {% if field.help_text %}<span class="help" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>{% endif %}
+  {% if field.errors %}<div id="{{ field.auto_id }}_error">{{ field.errors }}</div>{% endif %}
+</fieldset>
+{% else %}
+<div class="field{% if field.field.required %} required{% endif %}{% if field.errors %} has-error{% endif %}{% if wide or kind == 'textarea' %} span-2{% endif %}">
+  <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+  {% if kind == "select" %}<div class="select" data-select{% if field.field.queryset and field.field.queryset.count > 12 %} data-searchable{% endif %}>{{ field }}</div>
+  {% elif kind == "date" or kind == "datetime" %}<div class="datefield" data-datefield="{{ kind }}">{{ field }}</div>
+  {% elif kind == "number" %}<div class="stepper" data-stepper>{{ field }}</div>
+  {% elif kind == "file" %}<label class="dropzone" data-dropzone>{% icon "upload" %}<strong>Drop a file here, or browse</strong><span class="help">{{ field.help_text }}</span><span class="file-name" data-file-name></span>{{ field }}</label>
+  {% else %}{{ field }}{% endif %}
+  {% if field.help_text and kind != "file" %}<span class="help" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</span>{% endif %}
+  {{ field.errors }}
+</div>
+{% endif %}{% endwith %}
