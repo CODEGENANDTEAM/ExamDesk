@@ -73,6 +73,7 @@ class PageSmokeTests(ExamDeskTestCase):
         c = Client()
         c.force_login(self.admin)
         body = c.get("/staff/").content.decode()
-        self.assertIn('aria-controls="site-nav"', body)
+        self.assertIn('aria-controls="sidebar"', body)
         self.assertIn('aria-expanded="false"', body)
-        self.assertNotIn("data-nav-toggle", Client().get("/exam/").content.decode())  # students get no menu
+        self.assertIn("data-drawer-open", body)
+        self.assertNotIn("data-drawer-open", Client().get("/exam/").content.decode())  # students get no menu

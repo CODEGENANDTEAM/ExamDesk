@@ -23,6 +23,7 @@ from .models import (
     AttemptQuestion,
     Attendance,
     Exam,
+    LabComputer,
     RecoveryCode,
     SeatOverride,
     SignInLog,
@@ -130,6 +131,7 @@ def log_event(attempt: Attempt | None, kind: str, *, exam: Exam | None = None, s
 
 REFUSAL_TEXT = {
     "bad_student_id": "wrong student ID",
+    "device_unauthorised": "PC not authorised for exams",
     "elsewhere": "already signed in on another PC or browser",
     "submitted": "already submitted",
     "ended": "exam closed",
@@ -323,6 +325,8 @@ def admit(exam: Exam, student: Student, *, token: str, ip: str | None, device: d
         )
         SignInLog.objects.create(exam=exam, student=student, ip=ip, accepted=True, reason=kind)
         where = f" on {attempt.pc_host}" if device and attempt.pc_host else ""
+        if not device and exam.college.requires_attestation and override is not None and override.allow_unverified:
+            where = " (lab-PC verification waived by the invigilator)"
         late = " (late arrival: the exam had started)" if kind == Attendance.Kind.START and timezone.now() > exam.starts_at else ""
         log_event(attempt, StudentEvent.Kind.SIGNIN, subkind=kind, detail=f"{Attendance.Kind(kind).label}{where}{late}", ip=ip)
         if attempt_phase(attempt) == WAITING and not attempt.events.filter(kind=StudentEvent.Kind.WAITING_ROOM).exists():
@@ -462,6 +466,8 @@ def question_payload(attempt: Attempt, position: int) -> dict:
         "text": item.question.text,
         "options": [texts.get(oid, "") for oid in item.option_order],
         "selected": selected,
+        "marked": item.marked_for_review,
+        "marks": attempt.exam.marks_per_question,
     }
 
 
@@ -488,6 +494,74 @@ def touch(attempt: Attempt) -> None:
 
 def answered_positions(attempt: Attempt) -> list[int]:
     return list(attempt.items.filter(selected__isnull=False).values_list("position", flat=True))
+
+
+def marked_positions(attempt: Attempt) -> list[int]:
+    return list(attempt.items.filter(marked_for_review=True).values_list("position", flat=True))
+
+
+def set_review_mark(attempt: Attempt, position: int, marked: bool) -> AttemptQuestion:
+    """Flag (or unflag) a question for review. Same guards as an answer: only while writing."""
+    if enforce_deadline(attempt):
+        raise ExamError("final", "This exam has been submitted.")
+    with transaction.atomic():
+        current = Attempt.objects.select_for_update().select_related("exam").get(pk=attempt.pk)
+        if current.is_final or timezone.now() >= current.deadline or current.exam.status == Exam.Status.CLOSED:
+            raise ExamError("final", "This exam has been submitted.")
+        if current.status == Attempt.Status.LOCKED:
+            raise ExamError("locked", "Your exam is locked. Ask your invigilator.")
+        if not is_writing(current):
+            raise ExamError("not_started", "Your exam has not started yet.")
+        item = current.items.filter(position=position).first()
+        if item is None:
+            raise ExamError("bad_position", "No such question.")
+        item.marked_for_review = bool(marked)
+        item.save(update_fields=["marked_for_review"])
+    return item
+
+
+def receipt_code(attempt: Attempt) -> str:
+    """A short, unforgeable submission receipt: shown to the student and on the faculty attempt page."""
+    if not attempt.submitted_at:
+        return ""
+    key = settings.SECRET_KEY.encode("utf-8")
+    msg = f"examdesk-receipt:{attempt.pk}:{attempt.submitted_at.isoformat()}".encode("utf-8")
+    digest = hmac.new(key, msg, hashlib.sha256).digest()
+    letters = "".join(CODE_ALPHABET[b % len(CODE_ALPHABET)] for b in digest[:10])
+    return f"{letters[:5]}-{letters[5:]}"
+
+
+# ------------------------------------------------------------------ lab-PC registry
+DEVICE_UNAUTHORISED_MESSAGE = (
+    "This PC ({host}) is not on your college's list of authorised examination computers. "
+    "Move to an authorised lab PC, or ask your invigilator."
+)
+
+
+def note_lab_pc(college, device: dict) -> LabComputer | None:
+    """Record a PC that just passed AxonDesk attestation (first/last seen, hostname)."""
+    device_id = str(device.get("sub") or "")[:64]
+    if not device_id:
+        return None
+    now = timezone.now()
+    host = str(device.get("host") or "")[:255]
+    pc, created = LabComputer.objects.get_or_create(
+        college=college, device_id=device_id, defaults={"hostname": host, "first_seen_at": now, "last_seen_at": now, "seen_count": 1}
+    )
+    if not created:
+        LabComputer.objects.filter(pk=pc.pk).update(hostname=host or pc.hostname, last_seen_at=now, seen_count=pc.seen_count + 1)
+        pc.refresh_from_db()
+    return pc
+
+
+def lab_pc_refusal(college, pc: LabComputer | None) -> str:
+    """"" when this attested PC may sit an exam, else the student-facing reason."""
+    if not college.require_authorised_pcs:
+        return ""
+    if pc is not None and pc.is_authorised:
+        return ""
+    host = (pc.hostname if pc else "") or "unknown PC"
+    return DEVICE_UNAUTHORISED_MESSAGE.format(host=host)
 
 
 # ------------------------------------------------------------------ violations
@@ -874,6 +948,7 @@ def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSE
         "recovered": False,
         "final_warning": False,
         "recovery": None,
+        "submitted_at": None,
         "refusal": refusal.reason if refusal is not None and (attempt is None or refusal.created_at > attempt.started_at) else "",
     }
     if attempt is not None:
@@ -896,6 +971,7 @@ def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSE
             pc=pc,
             ip=attempt.signin_ip or "",
             score=attempt.score,
+            submitted_at=timezone.localtime(attempt.submitted_at).strftime("%H:%M:%S") if attempt.submitted_at else None,
             submit_reason=attempt.get_submit_reason_display() if attempt.submit_reason else "",
             last_seen=attempt.last_seen_at.isoformat() if attempt.last_seen_at else None,
             # The exam page polls every 15 s even when idle; a browser quiet for

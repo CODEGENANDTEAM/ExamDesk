@@ -14,7 +14,7 @@ class SignInTests(ExamDeskTestCase):
     def test_success_marks_attendance(self):
         res = self.signin(REMOTE_ADDR="10.1.2.3")
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json()["next"], "/exam/write/")
+        self.assertEqual(res.json()["next"], "/exam/home/")
         attempt = self.attempt_for()
         att = Attendance.objects.get(attempt=attempt)
         self.assertEqual(att.kind, Attendance.Kind.START)

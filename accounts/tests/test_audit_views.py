@@ -42,7 +42,7 @@ class AuditViewTests(ExamDeskTestCase):
         rows = re.findall(r'<tr class="ev-row ev-(\w+)"(.*?)</tr>', body, re.S)
         tones = {}
         for tone, html in rows:
-            label = re.search(r'</span>([^<]+)</span>', html).group(1)
+            label = re.search(r'<span class="status[^"]*">([^<]+)</span>', html).group(1)
             tones[label] = tone
         self.assertEqual(tones["Recovery code issued"], "accent")
         self.assertEqual(tones["Unlocked"], "success")
@@ -61,8 +61,8 @@ class AuditViewTests(ExamDeskTestCase):
         for label in ("Violation: Switched tab or window", "Exam locked", "Unlocked", "Auto-submitted (violations)", "Signed in (attendance)"):
             self.assertIn(label, body)
         self.assertIn("unlocked by alpha_fac", body)
-        # Every pill carries a text label next to its (decorative) icon.
-        self.assertIn('<span class="ev-icon" aria-hidden="true">!</span>', body)
+        # Colour is never the only signal: every event is a status label with its text.
+        self.assertIn('<span class="status danger">Exam locked</span>', body)
 
     def test_student_events_newest_first(self):
         events = list(StudentEvent.objects.filter(college=self.college).order_by("-created_at", "-id"))

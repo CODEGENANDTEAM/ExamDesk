@@ -62,6 +62,8 @@ def college_settings(request):
         "allowed_networks": college.allowed_networks,
         "axondesk_tenant_ids": college.axondesk_tenant_ids,
         "violation_policy": college.violation_policy,
+        "require_authorised_pcs": college.require_authorised_pcs,
+        "enforce_exam_permissions": college.enforce_exam_permissions,
     }
     form = CollegeSettingsForm(request.POST or None, instance=college)
     if request.method == "POST" and form.is_valid():
@@ -75,7 +77,12 @@ def college_settings(request):
 
 @college_admin_required
 def staff_list(request):
-    staff = User.objects.filter(college=request.college).order_by("role", "username")
+    from django.db.models import Count, Q
+
+    staff = User.objects.filter(college=request.college).annotate(n_grants=Count("exam_permissions")).order_by("role", "username")
+    q = (request.GET.get("q") or "").strip()[:80]
+    if q:
+        staff = staff.filter(Q(username__icontains=q) | Q(first_name__icontains=q) | Q(last_name__icontains=q) | Q(email__icontains=q))
     form = StaffCreateForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         d = form.cleaned_data
@@ -86,7 +93,7 @@ def staff_list(request):
         audit(request, "staff.create", target=user.username, role=user.role)
         messages.success(request, f"Account {user.username} created.")
         return redirect("staff_list")
-    return render(request, "accounts/staff_list.html", {"staff": staff, "form": form})
+    return render(request, "accounts/staff_list.html", {"staff": staff, "form": form, "q": q})
 
 
 @college_admin_required

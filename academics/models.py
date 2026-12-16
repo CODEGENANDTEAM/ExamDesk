@@ -10,11 +10,45 @@ MIN_OPTIONS = 4
 MAX_OPTIONS = 6
 
 
+class Department(models.Model):
+    """An academic department, e.g. "Computer Science"."""
+
+    college = models.ForeignKey(College, on_delete=models.CASCADE, related_name="departments")
+    name = models.CharField(max_length=120)
+    code = models.CharField(max_length=20, blank=True, help_text="Short code, e.g. CS")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [models.UniqueConstraint(fields=["college", "name"], name="uniq_department_per_college")]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Subject(models.Model):
+    """A subject / course, e.g. "Database Management Systems", optionally in a department."""
+
+    college = models.ForeignKey(College, on_delete=models.CASCADE, related_name="subjects")
+    department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.SET_NULL, related_name="subjects")
+    name = models.CharField(max_length=160)
+    code = models.CharField(max_length=30, blank=True, help_text="Course code, e.g. CS-204")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [models.UniqueConstraint(fields=["college", "name"], name="uniq_subject_per_college")]
+
+    def __str__(self) -> str:
+        return f"{self.code} {self.name}".strip() if self.code else self.name
+
+
 class ClassGroup(models.Model):
     """A class or batch, e.g. "BSc CS 2nd year A"."""
 
     college = models.ForeignKey(College, on_delete=models.CASCADE, related_name="classes")
     name = models.CharField(max_length=120)
+    department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.SET_NULL, related_name="classes")
 
     class Meta:
         ordering = ["name"]
@@ -60,6 +94,7 @@ class Question(models.Model):
     college = models.ForeignKey(College, on_delete=models.CASCADE, related_name="questions")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
     text = models.TextField()
+    subject = models.ForeignKey(Subject, null=True, blank=True, on_delete=models.SET_NULL, related_name="questions")
     topics = models.ManyToManyField(Topic, blank=True, related_name="questions")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)

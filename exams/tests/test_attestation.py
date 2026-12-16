@@ -185,7 +185,7 @@ class AttestedSignInTests(ExamDeskTestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["row"]["refusal"], "device_unverified:agent_unreachable")
         res = self.signin()
-        self.assertEqual(res.json()["next"], "/exam/write/")
+        self.assertEqual(res.json()["next"], "/exam/home/")
         state = self.client.get("/exam/api/state/").json()
         self.assertFalse(state["attestation"])
         self.assertTrue(self.college.audit_logs.filter(action="attempt.allow_unverified").exists())
@@ -226,4 +226,4 @@ class AttestedSignInTests(ExamDeskTestCase):
         self.college.axondesk_tenant_ids = ""
         self.college.save()
         res = self.signin()
-        self.assertEqual(res.json()["next"], "/exam/write/")
+        self.assertEqual(res.json()["next"], "/exam/home/")

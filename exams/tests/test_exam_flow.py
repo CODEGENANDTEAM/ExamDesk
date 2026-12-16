@@ -76,7 +76,7 @@ class NoAnswerLeakTests(ExamDeskTestCase):
             self.assertNotIn("correct", body.lower())
             self.assertNotIn("is_correct", body)
             data = res.json()["question"]
-            self.assertEqual(set(data), {"position", "total", "text", "options", "selected"})
+            self.assertEqual(set(data), {"position", "total", "text", "options", "selected", "marked", "marks"})
             self.assertTrue(all(isinstance(t, str) for t in data["options"]))
             for oid in option_ids:
                 self.assertNotIn(f'"{oid}"', body)

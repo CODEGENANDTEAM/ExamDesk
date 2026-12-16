@@ -7,13 +7,13 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
-from academics.models import ClassGroup, Option, Question, Student, Topic
+from academics.models import ClassGroup, Department, Option, Question, Student, Subject, Topic
 from accounts.models import College
 
 # No 0/O, 1/I/L, 2/Z, 5/S, 8/B: easy to read off a projector.
 CODE_ALPHABET = "ACDEFGHJKMNPQRTUVWXY34679"
 CODE_LENGTH = 6
-ALLOWED_QUESTION_COUNTS = (10, 15, 25, 35)
+ALLOWED_QUESTION_COUNTS = (10, 15, 25, 35, 50)
 
 
 def generate_exam_code() -> str:
@@ -32,9 +32,11 @@ class Exam(models.Model):
     college = models.ForeignKey(College, on_delete=models.CASCADE, related_name="exams")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
     title = models.CharField(max_length=200)
+    subject = models.ForeignKey(Subject, null=True, blank=True, on_delete=models.SET_NULL, related_name="exams")
     classes = models.ManyToManyField(ClassGroup, related_name="exams")
     topics = models.ManyToManyField(Topic, blank=True, related_name="exams", help_text="Empty draws from the whole bank.")
     num_questions = models.PositiveIntegerField(default=25)
+    marks_per_question = models.PositiveSmallIntegerField(default=1)
     duration_minutes = models.PositiveIntegerField(default=30)
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField()
@@ -49,8 +51,18 @@ class Exam(models.Model):
     def __str__(self) -> str:
         return self.title
 
+    @property
+    def total_marks(self) -> int:
+        return self.num_questions * self.marks_per_question
+
+    @property
+    def department(self):
+        return self.subject.department if self.subject_id else None
+
     def question_pool(self):
         qs = Question.objects.filter(college=self.college, is_active=True)
+        if self.subject_id:
+            qs = qs.filter(subject_id=self.subject_id)
         topic_ids = list(self.topics.values_list("id", flat=True))
         if topic_ids:
             qs = qs.filter(topics__id__in=topic_ids)
@@ -140,6 +152,14 @@ class Attempt(models.Model):
     def is_final(self) -> bool:
         return self.status == self.Status.SUBMITTED
 
+    @property
+    def marks(self) -> int | None:
+        return None if self.score is None else self.score * self.exam.marks_per_question
+
+    @property
+    def total_marks(self) -> int:
+        return self.total * self.exam.marks_per_question
+
     STUDENT_SUBMIT_TEXT = {
         "student": "You submitted it on time.",
         "time_up": "It was submitted automatically when your time was up.",
@@ -171,6 +191,8 @@ class AttemptQuestion(models.Model):
     option_order = models.JSONField()  # list of Option ids as shown to the student
     selected = models.ForeignKey(Option, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     answered_at = models.DateTimeField(null=True, blank=True)
+    # The student flagged this question to come back to (shown in the navigator and before submit).
+    marked_for_review = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["position"]
@@ -321,3 +343,66 @@ class StudentEvent(models.Model):
     class Meta:
         ordering = ["-created_at", "-id"]
         indexes = [models.Index(fields=["college", "-created_at"])]
+
+
+class LabComputer(models.Model):
+    """A lab PC seen through AxonDesk attestation (hostname + AxonDesk device id).
+
+    Every verified attestation records the PC here. A college admin authorises or
+    revokes it; with College.require_authorised_pcs on, only authorised PCs may sign in.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Awaiting review"
+        AUTHORISED = "authorised", "Authorised"
+        REVOKED = "revoked", "Revoked"
+
+    college = models.ForeignKey(College, on_delete=models.CASCADE, related_name="lab_computers")
+    device_id = models.CharField(max_length=64)
+    hostname = models.CharField(max_length=255, blank=True)
+    label = models.CharField(max_length=80, blank=True, help_text="Lab or room, e.g. Lab 2")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    first_seen_at = models.DateTimeField(default=timezone.now)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+    seen_count = models.PositiveIntegerField(default=0)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["hostname", "device_id"]
+        constraints = [models.UniqueConstraint(fields=["college", "device_id"], name="uniq_lab_pc_per_college")]
+
+    def __str__(self) -> str:
+        return self.hostname or self.device_id
+
+    @property
+    def is_authorised(self) -> bool:
+        return self.status == self.Status.AUTHORISED
+
+
+class ExamPermission(models.Model):
+    """A grant: this faculty member may create and/or run exams for one department, subject or class.
+
+    Enforced only when College.enforce_exam_permissions is on; college admins are never restricted.
+    """
+
+    college = models.ForeignKey(College, on_delete=models.CASCADE, related_name="exam_permissions")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="exam_permissions")
+    department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    subject = models.ForeignKey(Subject, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    class_group = models.ForeignKey(ClassGroup, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    can_create = models.BooleanField(default=True, help_text="Create, edit and publish exams")
+    can_run = models.BooleanField(default=True, help_text="Run exams: projector, live monitor, invigilator actions, results")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["user__username", "id"]
+
+    @property
+    def scope(self):
+        return self.department or self.subject or self.class_group
+
+    @property
+    def scope_kind(self) -> str:
+        return "Department" if self.department_id else "Subject" if self.subject_id else "Class" if self.class_group_id else ""

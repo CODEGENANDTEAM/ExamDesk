@@ -33,7 +33,10 @@ class MonitorConsumer(AsyncJsonWebsocketConsumer):
         user = self.scope.get("user")
         if user is None or not user.is_authenticated or not user.is_staff_member:
             return False
-        return Exam.objects.filter(pk=self.exam_id, college_id=user.college_id).exists()
+        from .permissions import RUN, exam_allowed
+
+        exam = Exam.objects.filter(pk=self.exam_id, college_id=user.college_id).first()
+        return exam is not None and exam_allowed(user, exam, RUN)
 
     async def monitor_row(self, event):
         await self.send_json({"type": "row", "row": event["row"]})

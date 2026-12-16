@@ -57,7 +57,7 @@ class SignInWindowTests(TimelineTestCase):
         self.assertFalse(self.exam.attempts.exists())
         self.at(minutes=-5)
         res = self.signin(ack=False)
-        self.assertEqual(res.json()["next"], "/exam/write/")
+        self.assertEqual(res.json()["next"], "/exam/home/")
         attempt = self.attempt_for()
         self.assertEqual(attempt.started_at, self.T0)  # the clock starts at T0, not at sign-in
         self.assertEqual(attempt.deadline, self.T0 + timedelta(minutes=self.minutes))
@@ -86,7 +86,7 @@ class SignInWindowTests(TimelineTestCase):
         self.at(minutes=-10, seconds=-1)
         self.assertEqual(self.signin(ack=False).json()["error"], "not_open")
         self.at(minutes=-10)
-        self.assertEqual(self.signin(ack=False).json()["next"], "/exam/write/")
+        self.assertEqual(self.signin(ack=False).json()["next"], "/exam/home/")
         self.at(seconds=-121)
         self.assertEqual(self.state()["phase"], "waiting")
         self.at(seconds=-120)
@@ -200,7 +200,7 @@ class SynchronizedStartTests(TimelineTestCase):
     def test_late_arrival_skips_waiting_room_but_must_acknowledge(self):
         self.at(minutes=3)
         res = self.signin(ack=False)
-        self.assertEqual(res.json()["next"], "/exam/write/")
+        self.assertEqual(res.json()["next"], "/exam/home/")
         attempt = self.attempt_for()
         self.assertEqual(attempt.started_at, self.T0 + timedelta(minutes=3))
         s = self.state()

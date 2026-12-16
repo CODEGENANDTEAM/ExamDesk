@@ -115,7 +115,7 @@ class ExamDeskTestCase(TestCase):
             content_type="application/json",
             **extra,
         )
-        if ack and res.status_code == 200 and res.json().get("next") == "/exam/write/":
+        if ack and res.status_code == 200 and res.json().get("next") in ("/exam/write/", "/exam/home/"):
             self.ack(client, **extra)
         return res
 

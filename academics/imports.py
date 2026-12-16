@@ -14,7 +14,7 @@ import requests
 from django.conf import settings
 from django.db import transaction
 
-from .models import MAX_OPTIONS, MIN_OPTIONS, ClassGroup, Option, Question, Student, Topic
+from .models import MAX_OPTIONS, MIN_OPTIONS, ClassGroup, Option, Question, Student, Subject, Topic
 
 
 class ImportProblem(Exception):
@@ -36,6 +36,7 @@ QUESTION_ALIASES = {
     "text": {"question", "text", "question_text"},
     "correct": {"correct", "answer", "correct_option", "correct_answer"},
     "topics": {"topics", "topic", "tags", "tag"},
+    "subject": {"subject", "subject_code", "course", "course_code"},
 }
 OPTION_LETTERS = "abcdef"
 
@@ -248,7 +249,12 @@ def parse_questions(rows: list[list[str]], college) -> list[dict]:
         if k is not None and k not in option_cols:
             option_cols[k] = i
     if "text" not in index or "correct" not in index or len(option_cols) < MIN_OPTIONS:
-        raise ImportProblem("Columns needed: question, option_a … option_d (up to option_f), correct, and optionally topics.")
+        raise ImportProblem("Columns needed: question, option_a … option_d (up to option_f), correct, and optionally topics and subject.")
+    subjects = {}
+    for subj in Subject.objects.filter(college=college):
+        subjects[subj.name.lower()] = subj
+        if subj.code:
+            subjects[subj.code.lower()] = subj
     out = []
     for n, raw in enumerate(rows[1:], start=2):
         def cell(i):
@@ -263,8 +269,17 @@ def parse_questions(rows: list[list[str]], college) -> list[dict]:
             "options": options,
             "correct": None,
             "topics": [t.strip()[:80] for t in re.split(r"[;,|]", cell(index.get("topics"))) if t.strip()],
+            "subject": None,
+            "subject_name": cell(index.get("subject"))[:160],
             "errors": [],
         }
+        if item["subject_name"]:
+            subj = subjects.get(item["subject_name"].lower())
+            if subj is None:
+                item["errors"].append(f"unknown subject '{item['subject_name']}' (add it under Subjects first)")
+            else:
+                item["subject"] = subj.pk
+                item["subject_name"] = str(subj)
         if not item["text"]:
             item["errors"].append("question text is empty")
         if not MIN_OPTIONS <= len(options) <= MAX_OPTIONS:
@@ -294,7 +309,10 @@ def commit_questions(college, user, parsed: list[dict]) -> dict:
         if item.get("errors"):
             skipped += 1
             continue
-        q = Question.objects.create(college=college, created_by=user, text=item["text"])
+        subject_id = item.get("subject")
+        if subject_id and not Subject.objects.filter(pk=subject_id, college=college).exists():
+            subject_id = None
+        q = Question.objects.create(college=college, created_by=user, text=item["text"], subject_id=subject_id)
         Option.objects.bulk_create(
             Option(question=q, text=text, is_correct=(i == item["correct"]), position=i) for i, text in enumerate(item["options"])
         )

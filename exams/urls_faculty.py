@@ -1,9 +1,13 @@
 from django.urls import path
 
+from . import views_admin
 from . import views_faculty as v
 
 urlpatterns = [
     path("", v.dashboard, name="staff_dashboard"),
+    path("search/", views_admin.command_search, name="command_search"),
+    path("notifications/", views_admin.notifications, name="staff_notifications"),
+    path("exams/", v.exam_list, name="exam_list"),
     path("exams/new/", v.exam_edit, name="exam_new"),
     path("exams/<int:pk>/", v.exam_detail, name="exam_detail"),
     path("exams/<int:pk>/edit/", v.exam_edit, name="exam_edit"),

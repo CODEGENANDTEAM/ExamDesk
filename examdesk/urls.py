@@ -12,6 +12,7 @@ urlpatterns = [
     path("healthz/ready/", account_views.health_ready, name="health_ready"),
     path("college/", include("accounts.urls")),
     path("college/", include("academics.urls_admin")),
+    path("college/", include("exams.urls_admin")),
     path("staff/", include("academics.urls_staff")),
     path("staff/", include("exams.urls_faculty")),
     path("exam/", include("exams.urls_student")),

@@ -1,38 +1,216 @@
+import calendar
 import csv
+from datetime import date, timedelta
 
 from django.conf import settings
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
+from django.db.models import Avg, Count, F, FloatField, Q
+from django.db.models.functions import Cast
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from academics.models import Student
+from academics.models import ClassGroup, Department, Question, Student, Subject
+from accounts.audit import admin_label
+from accounts.models import AuditLog, Role, User
 from accounts.utils import audit, csv_safe, staff_required
 
-from . import broadcast, services
+from . import broadcast, permissions, services
 from .forms import ExamForm
-from .models import ALLOWED_QUESTION_COUNTS, Attempt, Exam, Violation
+from .models import ALLOWED_QUESTION_COUNTS, Attempt, Exam, LabComputer, StudentEvent, Violation
 
 
-def _exam(request, pk) -> Exam:
-    return get_object_or_404(Exam.objects.select_related("college"), pk=pk, college=request.college)
+def _exam(request, pk, action=None) -> Exam:
+    """The exam, scoped to the user's college; with permissions enforced, also to their grants."""
+    exam = get_object_or_404(Exam.objects.select_related("college", "subject__department"), pk=pk, college=request.college)
+    if action is None:
+        allowed = permissions.exam_visible(request.user, exam)
+    else:
+        allowed = permissions.exam_allowed(request.user, exam, action)
+    if not allowed:
+        raise PermissionDenied
+    return exam
+
+
+def _visible_exams(request, qs):
+    if not permissions.is_enforced(request.user):
+        return list(qs)
+    return [e for e in qs if permissions.exam_visible(request.user, e)]
+
+
+def _exam_phase(exam, now):
+    if exam.status == Exam.Status.DRAFT:
+        return "draft"
+    if exam.status == Exam.Status.CLOSED or now >= exam.ends_at:
+        return "past"
+    if now >= exam.starts_at:
+        return "live"
+    return "upcoming"
+
+
+def _exam_rows(exams, now):
+    rows = []
+    for e in exams:
+        rows.append({"e": e, "phase": _exam_phase(e, now)})
+    return rows
+
+
+def _month_calendar(request, exams, now):
+    """A month grid (Monday first) with the days that have examinations marked."""
+    today = timezone.localdate()
+    raw = request.GET.get("month") or ""
+    try:
+        year, month = (int(x) for x in raw.split("-")[:2])
+        first = date(year, month, 1)
+    except (ValueError, TypeError):
+        first = today.replace(day=1)
+    by_day = {}
+    for e in exams:
+        d = timezone.localtime(e.starts_at).date()
+        if d.year == first.year and d.month == first.month:
+            by_day.setdefault(d.day, []).append(e)
+    weeks = []
+    for week in calendar.Calendar(firstweekday=0).monthdayscalendar(first.year, first.month):
+        weeks.append([{"day": d, "exams": by_day.get(d, []), "today": d and date(first.year, first.month, d) == today} for d in week])
+    prev_month = (first - timedelta(days=1)).replace(day=1)
+    next_month = (first + timedelta(days=32)).replace(day=1)
+    return {"first": first, "weeks": weeks, "prev": f"{prev_month:%Y-%m}", "next": f"{next_month:%Y-%m}", "count": sum(len(v) for v in by_day.values())}
 
 
 @staff_required
 def dashboard(request):
+    """Overview. College admin: the institution at a glance. Faculty: their examinations."""
     services.sweep_expired()
-    exams = Exam.objects.filter(college=request.college).prefetch_related("classes")[:100]
-    return render(request, "exams/dashboard.html", {"exams": exams})
+    now = timezone.now()
+    college = request.college
+    user = request.user
+    base = (
+        Exam.objects.filter(college=college).select_related("subject").prefetch_related("classes")
+        .annotate(n_attempts=Count("attempts", distinct=True), n_submitted=Count("attempts", filter=Q(attempts__status=Attempt.Status.SUBMITTED), distinct=True))
+    )
+    visible = _visible_exams(request, base.order_by("-starts_at")[:1000])
+    visible_ids = [e.pk for e in visible]
+    live = sorted((e for e in visible if e.status == Exam.Status.PUBLISHED and e.starts_at <= now < e.ends_at), key=lambda e: e.ends_at)
+    upcoming = sorted((e for e in visible if e.status == Exam.Status.PUBLISHED and e.starts_at > now), key=lambda e: e.starts_at)
+    drafts = [e for e in visible if e.status == Exam.Status.DRAFT][:6]
+
+    graded = Attempt.objects.filter(exam_id__in=visible_ids, status=Attempt.Status.SUBMITTED, score__isnull=False, total__gt=0)
+    pct = Cast(F("score"), FloatField()) * 100.0 / Cast(F("total"), FloatField())
+    overall = graded.aggregate(avg=Avg(pct))["avg"]
+    by_subject = []
+    for row in graded.values("exam__subject__name").annotate(avg=Avg(pct), n=Count("id")).order_by("exam__subject__name"):
+        by_subject.append({"name": row["exam__subject__name"] or "No subject", "avg": round(row["avg"] or 0, 1), "n": row["n"]})
+    by_subject.sort(key=lambda r: (-r["avg"], r["name"]))
+    by_subject = by_subject[:8]
+
+    if user.is_college_admin:
+        activity_qs = AuditLog.objects.filter(college=college).select_related("actor")
+        students = Student.objects.filter(college=college, is_active=True).count()
+        subjects = Subject.objects.filter(college=college).count()
+    else:
+        activity_qs = AuditLog.objects.filter(college=college, actor=user)
+        students = Student.objects.filter(college=college, is_active=True, class_group__in=permissions.permitted_classes(user, college, permissions.RUN)).distinct().count()
+        subjects = permissions.permitted_subjects(user, college).distinct().count()
+    activity = [{"e": e, "label": admin_label(e.action)[0], "tone": admin_label(e.action)[1]} for e in activity_qs.order_by("-created_at")[:7]]
+
+    context = {
+        "live": live, "upcoming": upcoming[:6], "drafts": drafts, "now": now,
+        "kpi": {
+            "exams": len(visible),
+            "exams_live": len(live),
+            "exams_upcoming": len(upcoming),
+            "students": students,
+            "average": round(overall, 1) if overall is not None else None,
+            "graded": graded.count(),
+            "subjects": subjects,
+            "faculty": User.objects.filter(college=college, is_active=True, role=Role.FACULTY).count(),
+        },
+        "by_subject": by_subject,
+        "activity": activity,
+        "cal": _month_calendar(request, visible, now),
+        "next_exam": upcoming[0] if upcoming else (live[0] if live else None),
+    }
+    if user.is_college_admin:
+        since = now - timedelta(days=7)
+        context.update(
+            {
+                "summary": {
+                    "classes": ClassGroup.objects.filter(college=college).count(),
+                    "departments": Department.objects.filter(college=college).count(),
+                    "questions": Question.objects.filter(college=college, is_active=True).count(),
+                    "pcs_authorised": LabComputer.objects.filter(college=college, status=LabComputer.Status.AUTHORISED).count(),
+                    "pcs_pending": LabComputer.objects.filter(college=college, status=LabComputer.Status.PENDING).count(),
+                },
+                "security_events": StudentEvent.objects.filter(
+                    college=college, created_at__gte=since,
+                    kind__in=[StudentEvent.Kind.LOCKED, StudentEvent.Kind.AUTO_SUBMIT, StudentEvent.Kind.FINAL_SUBMIT,
+                              StudentEvent.Kind.SIGNIN_REFUSED, StudentEvent.Kind.RECOVERY_USED, StudentEvent.Kind.RECOVERY_FAILED],
+                ).select_related("exam", "student")[:8],
+                "settings_state": {
+                    "networks": bool(college.allowed_networks.strip()),
+                    "attestation": college.requires_attestation,
+                    "authorised_pcs": college.require_authorised_pcs,
+                    "permissions": college.enforce_exam_permissions,
+                },
+            }
+        )
+    return render(request, "exams/dashboard.html", context)
+
+
+EXAM_VIEWS = (("all", "All"), ("live", "Live"), ("upcoming", "Scheduled"), ("draft", "Drafts"), ("past", "History"))
+
+
+@staff_required
+def exam_list(request):
+    """Every examination, searchable and filterable; "History" is the examination history."""
+    services.sweep_expired()
+    now = timezone.now()
+    view = request.GET.get("view", "all")
+    if view not in dict(EXAM_VIEWS):
+        view = "all"
+    q = (request.GET.get("q") or "").strip()[:100]
+    subject = request.GET.get("subject") or ""
+    qs = (
+        Exam.objects.filter(college=request.college).select_related("subject", "created_by").prefetch_related("classes")
+        .annotate(n_attempts=Count("attempts", distinct=True), n_submitted=Count("attempts", filter=Q(attempts__status=Attempt.Status.SUBMITTED), distinct=True))
+        .order_by("-starts_at")
+    )
+    if q:
+        qs = qs.filter(Q(title__icontains=q) | Q(code__iexact=q) | Q(classes__name__icontains=q) | Q(subject__name__icontains=q)).distinct()
+    if subject.isdigit():
+        qs = qs.filter(subject_id=int(subject))
+    if view == "draft":
+        qs = qs.filter(status=Exam.Status.DRAFT)
+    elif view == "live":
+        qs = qs.filter(status=Exam.Status.PUBLISHED, starts_at__lte=now, ends_at__gt=now)
+    elif view == "upcoming":
+        qs = qs.filter(status=Exam.Status.PUBLISHED, starts_at__gt=now)
+    elif view == "past":
+        qs = qs.filter(Q(status=Exam.Status.CLOSED) | Q(status=Exam.Status.PUBLISHED, ends_at__lte=now))
+    exams = _visible_exams(request, qs[:500])
+    page = Paginator(_exam_rows(exams, now), 50).get_page(request.GET.get("page"))
+    query = request.GET.copy()
+    query.pop("page", None)
+    return render(
+        request,
+        "exams/exam_list.html",
+        {
+            "page": page, "view": view, "views": EXAM_VIEWS, "q": q, "subject": subject,
+            "subjects": Subject.objects.filter(college=request.college), "qs": query.urlencode(),
+        },
+    )
 
 
 @staff_required
 def exam_edit(request, pk=None):
-    exam = _exam(request, pk) if pk else None
+    exam = _exam(request, pk, permissions.CREATE) if pk else None
     if exam is not None and exam.status != Exam.Status.DRAFT:
         messages.error(request, "A published exam cannot be edited.")
         return redirect("exam_detail", pk=exam.pk)
-    form = ExamForm(request.POST or None, instance=exam, college=request.college)
+    form = ExamForm(request.POST or None, instance=exam, college=request.college, user=request.user)
     if request.method == "POST" and form.is_valid():
         obj = form.save(commit=False)
         obj.college = request.college
@@ -55,6 +233,9 @@ def exam_detail(request, pk):
         "exams/exam_detail.html",
         {
             "exam": exam,
+            "can_create": permissions.exam_allowed(request.user, exam, permissions.CREATE),
+            "can_run": permissions.exam_allowed(request.user, exam, permissions.RUN),
+            "phase": _exam_phase(exam, timezone.now()),
             "pool": exam.question_pool().count(),
             "eligible": exam.eligible_students().count(),
             "attempts": exam.attempts.count(),
@@ -66,7 +247,7 @@ def exam_detail(request, pk):
 @staff_required
 @require_POST
 def exam_publish(request, pk):
-    exam = _exam(request, pk)
+    exam = _exam(request, pk, permissions.CREATE)
     try:
         services.publish_exam(exam)
     except services.ExamError as exc:
@@ -80,7 +261,7 @@ def exam_publish(request, pk):
 @staff_required
 @require_POST
 def exam_close(request, pk):
-    exam = _exam(request, pk)
+    exam = _exam(request, pk, permissions.RUN)
     if exam.status != Exam.Status.PUBLISHED:
         raise Http404
     count = services.close_exam(exam)
@@ -92,7 +273,7 @@ def exam_close(request, pk):
 @staff_required
 @require_POST
 def exam_publish_results(request, pk):
-    exam = _exam(request, pk)
+    exam = _exam(request, pk, permissions.RUN)
     if exam.status == Exam.Status.DRAFT:
         raise Http404
     publish = request.POST.get("publish") == "1"
@@ -108,7 +289,7 @@ def exam_publish_results(request, pk):
 
 @staff_required
 def exam_projector(request, pk):
-    exam = _exam(request, pk)
+    exam = _exam(request, pk, permissions.RUN)
     if not exam.code:
         raise Http404
     return render(request, "exams/projector.html", {"exam": exam})
@@ -116,7 +297,7 @@ def exam_projector(request, pk):
 
 @staff_required
 def exam_monitor(request, pk):
-    exam = _exam(request, pk)
+    exam = _exam(request, pk, permissions.RUN)
     if exam.status == Exam.Status.DRAFT:
         return redirect("exam_detail", pk=pk)
     return render(request, "exams/monitor.html", {"exam": exam})
@@ -124,7 +305,7 @@ def exam_monitor(request, pk):
 
 @staff_required
 def monitor_data(request, pk):
-    exam = _exam(request, pk)
+    exam = _exam(request, pk, permissions.RUN)
     for attempt in exam.attempts.select_related("exam__college", "student").exclude(status=Attempt.Status.SUBMITTED):
         if not services.enforce_deadline(attempt):
             services.enforce_attestation(attempt)
@@ -141,7 +322,7 @@ ACTIONS = {"unlock", "allow_unverified", "allow_move", "extend", "force_submit"}
 @staff_required
 @require_POST
 def monitor_action(request, pk, student_pk):
-    exam = _exam(request, pk)
+    exam = _exam(request, pk, permissions.RUN)
     student = get_object_or_404(Student, pk=student_pk, college=request.college)
     action = request.POST.get("action", "")
     if action not in ACTIONS:
@@ -185,7 +366,7 @@ def monitor_action(request, pk, student_pk):
 
 
 def _attempt_or_404(request, pk, student_pk):
-    exam = _exam(request, pk)
+    exam = _exam(request, pk, permissions.RUN)
     student = get_object_or_404(Student, pk=student_pk, college=request.college)
     attempt = exam.attempts.filter(student=student).select_related("exam__college", "student").first()
     return exam, student, attempt
@@ -239,32 +420,50 @@ def issue_recovery_code(request, pk, student_pk):
 
 @staff_required
 def exam_results(request, pk):
-    exam = _exam(request, pk)
+    exam = _exam(request, pk, permissions.RUN)
     services.sweep_expired()
     rows = services.monitor_rows(exam)
-    scored = [r for r in rows if r["score"] is not None]
-    avg = round(sum(r["score"] for r in scored) / len(scored), 2) if scored else None
-    return render(request, "exams/results.html", {"exam": exam, "rows": rows, "avg": avg, "scored": len(scored)})
+    mpq = exam.marks_per_question
+    for r in rows:
+        r["marks"] = None if r["score"] is None else r["score"] * mpq
+        r["total_marks"] = r["total"] * mpq
+    scored = [r for r in rows if r["marks"] is not None]
+    avg = round(sum(r["marks"] for r in scored) / len(scored), 2) if scored else None
+    high = max((r["marks"] for r in scored), default=None)
+    low = min((r["marks"] for r in scored), default=None)
+    q = (request.GET.get("q") or "").strip().lower()[:60]
+    status = request.GET.get("status") or ""
+    shown = [r for r in rows if (not q or q in r["roll_no"].lower() or q in r["name"].lower()) and (not status or r["status"] == status)]
+    return render(
+        request, "exams/results.html",
+        {"exam": exam, "rows": shown, "all_count": len(rows), "avg": avg, "high": high, "low": low, "scored": len(scored),
+         "q": q, "status": status, "releasable": services.results_releasable(exam)},
+    )
 
 
 
 @staff_required
 def exam_results_csv(request, pk):
-    exam = _exam(request, pk)
+    exam = _exam(request, pk, permissions.RUN)
     rows = services.monitor_rows(exam)
     response = HttpResponse(content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="exam-{exam.pk}-results.csv"'
     writer = csv.writer(response)
-    writer.writerow(["roll_no", "name", "class", "status", "score", "total", "violations", "submit_reason", "pc", "ip"])
+    writer.writerow(["roll_no", "name", "class", "status", "score", "total", "marks", "total_marks", "violations", "submit_reason", "submitted_at", "pc", "ip"])
+    mpq = exam.marks_per_question
     for r in rows:
-        writer.writerow([csv_safe(v) for v in (r["roll_no"], r["name"], r["class"], r["status"], "" if r["score"] is None else r["score"], r["total"], r["violations"], r["submit_reason"], r["pc"], r["ip"])])
+        marks = "" if r["score"] is None else r["score"] * mpq
+        writer.writerow([csv_safe(v) for v in (
+            r["roll_no"], r["name"], r["class"], r["status"], "" if r["score"] is None else r["score"], r["total"], marks, r["total"] * mpq,
+            r["violations"], r["submit_reason"], r["submitted_at"] or "", r["pc"], r["ip"],
+        )])
     audit(request, "exam.results_export", target=exam.title, exam=exam.pk)
     return response
 
 
 @staff_required
 def attempt_detail(request, pk, student_pk):
-    exam = _exam(request, pk)
+    exam = _exam(request, pk, permissions.RUN)
     student = get_object_or_404(Student, pk=student_pk, college=request.college)
     attempt = exam.attempts.filter(student=student).first()
     context = {"exam": exam, "student": student, "attempt": attempt}
@@ -272,6 +471,9 @@ def attempt_detail(request, pk, student_pk):
         context["violations"] = attempt.violations.all()
         context["attendance"] = attempt.attendance.all()
         context["items"] = attempt.items.select_related("question", "selected")
+        context["receipt"] = services.receipt_code(attempt)
+        context["answered"] = attempt.items.filter(selected__isnull=False).count()
+        context["marked"] = attempt.items.filter(marked_for_review=True).count()
     context["signins"] = exam.signins.filter(student=student)[:50]
     context["Violation"] = Violation
     return render(request, "exams/attempt_detail.html", context)

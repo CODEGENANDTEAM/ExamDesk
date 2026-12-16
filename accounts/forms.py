@@ -16,7 +16,7 @@ class LoginForm(AuthenticationForm):
 class CollegeSettingsForm(forms.ModelForm):
     class Meta:
         model = College
-        fields = ["allowed_networks", "axondesk_tenant_ids", "violation_policy"]
+        fields = ["allowed_networks", "axondesk_tenant_ids", "require_authorised_pcs", "violation_policy", "enforce_exam_permissions"]
         widgets = {
             "allowed_networks": forms.Textarea(attrs={"rows": 4, "placeholder": "10.20.0.0/16\n192.168.10.0/24"}),
             "axondesk_tenant_ids": forms.Textarea(attrs={"rows": 3, "placeholder": "AxonDesk tenant UUID"}),
@@ -26,6 +26,8 @@ class CollegeSettingsForm(forms.ModelForm):
             "allowed_networks": "Allowed networks",
             "axondesk_tenant_ids": "Trusted AxonDesk tenants",
             "violation_policy": "Violation policy",
+            "require_authorised_pcs": "Only authorised lab PCs may sit exams",
+            "enforce_exam_permissions": "Enforce examination permissions",
         }
 
     def clean_allowed_networks(self):

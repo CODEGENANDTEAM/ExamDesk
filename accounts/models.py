@@ -55,6 +55,14 @@ class College(models.Model):
     violation_policy = models.CharField(
         max_length=32, choices=ViolationPolicy.choices, default=ViolationPolicy.LOCK_THEN_SUBMIT
     )
+    require_authorised_pcs = models.BooleanField(
+        default=False,
+        help_text="Only lab PCs an admin has authorised (from the lab-PC registry) may sit exams. Needs AxonDesk verification.",
+    )
+    enforce_exam_permissions = models.BooleanField(
+        default=False,
+        help_text="Faculty may only create and run exams for the departments, subjects and classes granted to them.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

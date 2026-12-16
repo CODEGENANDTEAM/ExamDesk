@@ -12,7 +12,7 @@ import time
 from functools import wraps
 
 from django.conf import settings
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
@@ -29,6 +29,7 @@ SEAT = "exam_seat"
 SEAT_TOKENS = "exam_seat_tokens"
 PENDING = "exam_pending_signin"
 RESULT = "exam_result_attempt"
+STUDENT = "exam_student"  # the student whose credentials this browser proved (dashboard, history)
 ATTEST_FAILS = "exam_attest_failures"
 PENDING_MAX_AGE = 180
 
@@ -104,6 +105,8 @@ def state_payload(attempt: Attempt) -> dict:
         "seconds_left": attempt.seconds_left(now),
         "total": attempt.total,
         "answered": services.answered_positions(attempt) if not attempt.is_final else [],
+        "marked": services.marked_positions(attempt) if not attempt.is_final else [],
+        "pc": attempt.pc_host if attempt.device_verified else "",
         "violations": attempt.violation_count,
         "violation_limit": services.violation_limit(college.violation_policy),
         "attestation": college.requires_attestation and not (override and override.allow_unverified),
@@ -127,9 +130,10 @@ def _admit_response(request, exam, student, device=None):
     tokens[str(exam.pk)] = token
     request.session[SEAT_TOKENS] = tokens
     request.session[SEAT] = {"attempt": attempt.pk, "token": token}
+    request.session[STUDENT] = student.pk
     request.session.pop(PENDING, None)
     request.session[ATTEST_FAILS] = 0
-    return JsonResponse({"ok": True, "next": "/exam/write/", "kind": kind})
+    return JsonResponse({"ok": True, "next": "/exam/home/", "kind": kind})
 
 
 @require_POST
@@ -174,6 +178,7 @@ def signin_api(request):
     if state in ("submitted", "locked"):
         request.session.cycle_key()
         request.session[RESULT] = existing.pk
+        request.session[STUDENT] = student.pk
         request.session.pop(PENDING, None)
         if state == "submitted":
             request.session.pop(SEAT, None)
@@ -228,6 +233,16 @@ def signin_attest(request):
             403,
             reason=exc.code,
         )
+    # Lab-PC registry: every verified PC is recorded; with the college setting on, only
+    # PCs an admin authorised may sit the exam (the invigilator's "allow unverified
+    # device" skips attestation altogether, and is audit-logged where it is granted).
+    pc = services.note_lab_pc(exam.college, device)
+    refusal = services.lab_pc_refusal(exam.college, pc)
+    if refusal:
+        request.session.pop(PENDING, None)
+        services.log_refusal(exam, student, ip, "device_unauthorised")
+        broadcast.student_changed(exam, student)
+        return _error("device_unauthorised", refusal, 403)
     try:
         return _admit_response(request, exam, student, device=device)
     except ExamError as exc:
@@ -238,7 +253,7 @@ def signin_attest(request):
 
 @require_POST
 def signout(request):
-    for key in (SEAT, PENDING, RESULT):
+    for key in (SEAT, PENDING, RESULT, STUDENT):
         request.session.pop(key, None)
     return redirect("exam_signin")
 
@@ -316,6 +331,23 @@ def api_answer(request, attempt):
 
 @require_POST
 @exam_api
+def api_mark(request, attempt):
+    """Mark (or unmark) a question for review. Persisted server-side per answer."""
+    data = _json_body(request)
+    position, marked = data.get("position"), data.get("marked")
+    if not isinstance(position, int) or isinstance(position, bool) or not isinstance(marked, bool):
+        return _error("bad_request", "Bad request.")
+    try:
+        services.set_review_mark(attempt, position, marked)
+    except ExamError as exc:
+        attempt.refresh_from_db()
+        status = {"final": 409, "locked": 423, "not_started": 425, "bad_position": 404}.get(exc.code, 400)
+        return _error(exc.code, exc.message, status, state=state_payload(attempt))
+    return JsonResponse({"ok": True, "position": position, "marked": marked})
+
+
+@require_POST
+@exam_api
 def api_violation(request, attempt):
     data = _json_body(request)
     kind = str(data.get("kind", ""))
@@ -358,6 +390,7 @@ def api_attest(request, attempt):
         attempt.refresh_from_db()
         return JsonResponse({**state_payload(attempt), "verified": False, "retry": fails == 1})
     request.session[ATTEST_FAILS] = 0
+    services.note_lab_pc(attempt.exam.college, device)
     if attempt.pc_device_id and device["sub"] != attempt.pc_device_id:
         services.record_violation(attempt, Violation.Kind.DEVICE_UNVERIFIED, "attested from a different PC")
     else:
@@ -456,7 +489,10 @@ def done_page(request):
         return redirect("exam_signin")
     visible = services.results_visible(attempt.exam)
     can_recover = attempt.submit_reason == Attempt.SubmitReason.VIOLATIONS and not services.recovery_block_reason(attempt)
-    return render(request, "exams/done.html", {"attempt": attempt, "results_visible": visible, "again": again, "can_recover": can_recover})
+    return render(request, "exams/done.html", {
+        "attempt": attempt, "results_visible": visible, "again": again, "can_recover": can_recover,
+        "answered": attempt.items.filter(selected__isnull=False).count(), "receipt": services.receipt_code(attempt),
+    })
 
 
 def locked_page(request):
@@ -471,16 +507,7 @@ def locked_page(request):
     return render(request, "exams/locked.html", {"attempt": attempt, "locked": locked, "can_recover": can_recover})
 
 
-def result_page(request):
-    attempt_id = request.session.get(RESULT)
-    seat = current_attempt(request)
-    attempt = None
-    if attempt_id:
-        attempt = Attempt.objects.select_related("exam", "student").filter(pk=attempt_id).first()
-    elif seat is not None and seat.is_final:
-        attempt = seat
-    if attempt is None or not attempt.is_final or not services.results_visible(attempt.exam):
-        return redirect("exam_signin")
+def _result_items(attempt):
     items = []
     for item in attempt.items.select_related("question", "selected"):
         options = {o.id: o for o in Option.objects.filter(id__in=item.option_order)}
@@ -496,4 +523,92 @@ def result_page(request):
                 "is_correct": bool(item.selected and item.selected.is_correct),
             }
         )
-    return render(request, "exams/result.html", {"attempt": attempt, "items": items, "now": timezone.now(), "again": bool(attempt_id)})
+    return items
+
+
+def result_page(request):
+    attempt_id = request.session.get(RESULT)
+    seat = current_attempt(request)
+    attempt = None
+    if attempt_id:
+        attempt = Attempt.objects.select_related("exam", "student").filter(pk=attempt_id).first()
+    elif seat is not None and seat.is_final:
+        attempt = seat
+    if attempt is None or not attempt.is_final or not services.results_visible(attempt.exam):
+        return redirect("exam_signin")
+    return render(request, "exams/result.html", {"attempt": attempt, "items": _result_items(attempt), "now": timezone.now(), "again": bool(attempt_id)})
+
+
+# ------------------------------------------------------------------ student dashboard
+def _proven_student_id(request) -> int | None:
+    """The student this browser proved credentials for (roll no + student ID + exam code)."""
+    sid = request.session.get(STUDENT)
+    return sid if isinstance(sid, int) else None
+
+
+def _exam_card(attempt, now):
+    """Status of the student's current exam, worded for the dashboard."""
+    if attempt.is_final:
+        return {"state": "completed", "label": "Completed"}
+    if attempt.status == Attempt.Status.LOCKED:
+        return {"state": "locked", "label": "Locked"}
+    phase = services.attempt_phase(attempt, now)
+    if phase == services.LIVE:
+        return {"state": "available", "label": "In progress" if attempt.acknowledged else "Open now"}
+    return {"state": "upcoming", "label": "Waiting room open" if phase == services.WAITING else "Starting"}
+
+
+def student_home(request):
+    """After sign-in: this exam, instructions, the student's own examination history and released results.
+
+    Only reachable after the student proved their credentials on this browser; it only
+    ever lists attempts of that one student.
+    """
+    sid = _proven_student_id(request)
+    seat = current_attempt(request)
+    attempt = seat or _proven_attempt(request)
+    if sid is None or attempt is None or attempt.student_id != sid:
+        return redirect("exam_signin")
+    services.enforce_deadline(attempt)
+    attempt.refresh_from_db()
+    now = timezone.now()
+    exam = attempt.exam
+    history = []
+    for past in (
+        Attempt.objects.select_related("exam__subject").filter(student_id=sid, exam__college_id=exam.college_id)
+        .exclude(pk=attempt.pk).order_by("-started_at")[:50]
+    ):
+        services.enforce_deadline(past)
+        visible = past.is_final and services.results_visible(past.exam)
+        history.append({"a": past, "visible": visible})
+    card = _exam_card(attempt, now)
+    return render(
+        request,
+        "exams/student_home.html",
+        {
+            "attempt": attempt,
+            "exam": exam,
+            "student": attempt.student,
+            "card": card,
+            "has_seat": seat is not None and not attempt.is_final,
+            "starts_in": max(0, int((attempt.started_at - now).total_seconds())),
+            "warning_in": max(0, int((attempt.started_at - now).total_seconds()) - settings.EXAM_WARNING_SECONDS),
+            "results_visible": attempt.is_final and services.results_visible(exam),
+            "answered": attempt.items.filter(selected__isnull=False).count(),
+            "receipt": services.receipt_code(attempt),
+            "triggers": services.violation_triggers(exam.college),
+            "rules": services.violation_rules(exam.college.violation_policy),
+            "history": history,
+        },
+    )
+
+
+def past_result(request, attempt_pk):
+    """A released result from the student's own history. Anyone else's attempt is a 404."""
+    sid = _proven_student_id(request)
+    if sid is None:
+        return redirect("exam_signin")
+    attempt = Attempt.objects.select_related("exam", "student").filter(pk=attempt_pk, student_id=sid).first()
+    if attempt is None or not attempt.is_final or not services.results_visible(attempt.exam):
+        raise Http404
+    return render(request, "exams/result.html", {"attempt": attempt, "items": _result_items(attempt), "now": timezone.now(), "again": False, "from_history": True})
