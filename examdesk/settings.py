@@ -103,6 +103,8 @@ else:
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": BASE_DIR / "db.sqlite3",
+            # Local dev only: wait for the write lock instead of failing parallel requests.
+            "OPTIONS": {"timeout": 20, "transaction_mode": "IMMEDIATE"},
         }
     }
 
@@ -207,6 +209,9 @@ ATTESTATION_INTERVAL_SECONDS = 60
 # A mid-exam attestation older than this (two missed rounds plus slack) is a
 # violation even if the browser stopped reporting.
 ATTESTATION_STALE_SECONDS = int(os.getenv("ATTESTATION_STALE_SECONDS", "150"))
+
+# The exam page polls state every 15 s; silence longer than this is flagged on the monitor.
+SILENT_BROWSER_SECONDS = int(os.getenv("SILENT_BROWSER_SECONDS", "60"))
 
 # Two reports closer than this (blur + visibilitychange from one switch) count once.
 VIOLATION_DEDUPE_SECONDS = 2

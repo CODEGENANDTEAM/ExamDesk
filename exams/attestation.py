@@ -36,6 +36,10 @@ AUDIENCE = "examdesk"
 CLOCK_SKEW_SECONDS = 60
 JWKS_CACHE_KEY = "axondesk:jwks"
 JWKS_REFETCH_KEY = "axondesk:jwks:refetch"
+# Last good key set, kept for a week so an AxonDesk outage (or a DoS against it)
+# does not turn into "every lab PC is unverified" for every running exam.
+JWKS_LAST_GOOD_KEY = "axondesk:jwks:last-good"
+JWKS_LAST_GOOD_SECONDS = 7 * 24 * 3600
 JWKS_MAX_BYTES = 64 * 1024
 
 
@@ -107,6 +111,8 @@ def fetch_jwks() -> dict[str, str]:
         raise AttestationError("jwks_unavailable", "JWKS too large")
     keys = _parse_jwks(json.loads(body))
     cache.set(JWKS_CACHE_KEY, keys, settings.AXONDESK_JWKS_CACHE_SECONDS)
+    if keys:
+        cache.set(JWKS_LAST_GOOD_KEY, keys, JWKS_LAST_GOOD_SECONDS)
     return keys
 
 
@@ -122,6 +128,8 @@ def get_public_key(kid: str) -> Ed25519PublicKey:
                 raise
             except Exception as exc:  # network, JSON, HTTP status
                 logger.warning("AxonDesk JWKS fetch failed: %s", exc)
+                if keys is None:
+                    keys = cache.get(JWKS_LAST_GOOD_KEY)
                 if keys is None:
                     raise AttestationError("jwks_unavailable", "cannot fetch AxonDesk keys") from exc
     if kid not in (keys or {}):

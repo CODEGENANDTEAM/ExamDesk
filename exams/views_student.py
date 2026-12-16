@@ -17,7 +17,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from academics.models import Option
-from accounts.utils import client_ip, rate_limited
+from accounts.utils import client_ip, rate_exceeded, rate_hit
 
 from . import broadcast, services
 from .attestation import AttestationError, issue_nonce, verify_token
@@ -74,6 +74,7 @@ def exam_api(view):
             return _error("no_seat", "You are not signed in to an exam on this browser.", 401)
         if not attempt.exam.college.ip_allowed(client_ip(request)):
             return _error("network", "Exam requests must come from the college lab network.", 403)
+        services.touch(attempt)
         if not services.enforce_deadline(attempt):
             services.enforce_attestation(attempt)
             attempt.refresh_from_db()
@@ -110,6 +111,7 @@ def _admit_response(request, exam, student, device=None):
     tokens = request.session.get(SEAT_TOKENS) or {}
     token = tokens.get(str(exam.pk)) or services.new_session_token()
     attempt, kind = services.admit(exam, student, token=token, ip=client_ip(request), device=device)
+    request.session.cycle_key()  # no session fixation onto an exam seat
     tokens[str(exam.pk)] = token
     request.session[SEAT_TOKENS] = tokens
     request.session[SEAT] = {"attempt": attempt.pk, "token": token}
@@ -124,20 +126,29 @@ def signin_api(request):
     ip = client_ip(request)
     code = services.normalise_code(str(data.get("code", "")))
     roll = str(data.get("roll_no", "")).strip()[:40]
-    if rate_limited(f"signin:ip:{ip}", settings.SIGNIN_RATE_PER_IP) or rate_limited(
-        f"signin:roll:{code}:{roll.lower()}", settings.SIGNIN_RATE_PER_ROLL
-    ):
+    # Only failed sign-ins count. A lab sits behind one NAT address, so counting
+    # successes would refuse the 31st student; and inside a college's own
+    # allow-listed network the per-IP budget is skipped altogether so one
+    # student spamming bad roll numbers cannot lock the whole lab out (the
+    # per-roll budget still stops student_id guessing).
+    ip_key, roll_key = f"signin:ip:{ip}", f"signin:roll:{code}:{roll.lower()}"
+    hinted = Exam.objects.select_related("college").filter(code=code).first() if code else None
+    trusted_lab = bool(hinted and hinted.college.networks and hinted.college.ip_allowed(ip))
+    if (not trusted_lab and rate_exceeded(ip_key, settings.SIGNIN_RATE_PER_IP)) or rate_exceeded(roll_key, settings.SIGNIN_RATE_PER_ROLL):
         return _error("rate_limited", "Too many attempts. Wait a few minutes and try again.", 429)
     try:
         exam, student = services.resolve_signin(code=code, roll_no=roll, student_id=str(data.get("student_id", "")), ip=ip)
     except ExamError as exc:
+        if exc.code == "invalid":
+            rate_hit(ip_key, settings.SIGNIN_RATE_PER_IP)
+            rate_hit(roll_key, settings.SIGNIN_RATE_PER_ROLL)
         return _error(exc.code, exc.message, 403 if exc.code == "network" else 400)
 
     existing = exam.attempts.filter(student=student).first()
     if existing is not None:
         services.enforce_deadline(existing)
     if existing is not None and existing.is_final:
-        if exam.results_published:
+        if services.results_visible(exam):
             request.session[RESULT] = existing.pk
             return JsonResponse({"ok": True, "next": "/exam/result/"})
         return _error("submitted", "You have already submitted this exam. Results are not published yet.")
@@ -165,7 +176,8 @@ def signin_attest(request):
     pending = request.session.get(PENDING)
     if not isinstance(pending, dict) or time.time() - pending.get("at", 0) > PENDING_MAX_AGE:
         return _error("expired", "Sign-in timed out. Start again.")
-    if rate_limited(f"signin:attest:{client_ip(request)}", settings.SIGNIN_RATE_PER_IP):
+    attest_key = f"signin:attest:{client_ip(request)}"
+    if rate_exceeded(attest_key, settings.SIGNIN_RATE_PER_IP):  # failures only, as above
         return _error("rate_limited", "Too many attempts. Wait a few minutes and try again.", 429)
     exam = Exam.objects.select_related("college").filter(pk=pending["exam"]).first()
     student = exam.eligible_students().filter(pk=pending["student"]).first() if exam else None
@@ -181,6 +193,7 @@ def signin_attest(request):
             raise AttestationError("agent_unreachable", str(data.get("error", ""))[:100])
         device = verify_token(token, session_key=_ensure_session(request), exam=exam, college=exam.college)
     except AttestationError as exc:
+        rate_hit(attest_key, settings.SIGNIN_RATE_PER_IP)
         request.session.pop(PENDING, None)
         SignInLog.objects.create(exam=exam, student=student, ip=ip, reason=f"device_unverified:{exc.code}"[:64])
         broadcast.student_changed(exam, student)
@@ -334,7 +347,8 @@ def done_page(request):
         services.enforce_deadline(attempt)
         if not attempt.is_final:
             return redirect("exam_write")
-    return render(request, "exams/done.html", {"attempt": attempt})
+    visible = attempt is not None and attempt.is_final and services.results_visible(attempt.exam)
+    return render(request, "exams/done.html", {"attempt": attempt, "results_visible": visible})
 
 
 def result_page(request):
@@ -345,7 +359,7 @@ def result_page(request):
         attempt = Attempt.objects.select_related("exam", "student").filter(pk=attempt_id).first()
     elif seat is not None and seat.is_final:
         attempt = seat
-    if attempt is None or not attempt.is_final or not attempt.exam.results_published:
+    if attempt is None or not attempt.is_final or not services.results_visible(attempt.exam):
         return redirect("exam_signin")
     items = []
     for item in attempt.items.select_related("question", "selected"):

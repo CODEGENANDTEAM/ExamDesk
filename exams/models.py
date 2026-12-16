@@ -104,6 +104,8 @@ class Attempt(models.Model):
     pc_device_id = models.CharField(max_length=64, blank=True)
     device_verified = models.BooleanField(default=False)
     last_attested_at = models.DateTimeField(null=True, blank=True)
+    # Last request from the browser holding the seat (liveness on the monitor).
+    last_seen_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["exam", "student"], name="one_attempt_per_student_exam")]

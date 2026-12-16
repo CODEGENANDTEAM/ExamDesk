@@ -4,7 +4,7 @@
 <div class="auth">
   <h1>Exam submitted</h1>
   {% if attempt %}<p>{{ attempt.exam.title }} · {{ attempt.student.roll_no }}</p><p class="muted small section">{{ attempt.get_submit_reason_display }} at {{ attempt.submitted_at|date:"H:i:s" }} IST.</p>
-  {% if attempt.exam.results_published %}<p class="section"><a class="btn primary" href="{% url 'exam_result' %}">See result</a></p>{% else %}<p class="section">Your result appears here when your faculty publishes it: sign in again with the same exam code.</p>{% endif %}{% endif %}
+  {% if results_visible %}<p class="section"><a class="btn primary" href="{% url 'exam_result' %}">See result</a></p>{% else %}<p class="section">Your result appears here when your faculty publishes it: sign in again with the same exam code.</p>{% endif %}{% endif %}
   <form method="post" action="{% url 'exam_signout' %}" class="section">{% csrf_token %}<button class="btn" type="submit">Sign out</button></form>
 </div>
 {% endblock %}

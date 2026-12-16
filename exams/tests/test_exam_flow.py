@@ -237,6 +237,8 @@ class ResultsTests(ExamDeskTestCase):
         c = Client()
         res = self.signin(client=c)
         self.assertEqual(res.json()["error"], "submitted")
+        services.close_exam(self.exam)
+        self.exam.refresh_from_db()
         self.exam.results_published = True
         self.exam.save()
         res = self.signin(client=c)

@@ -94,7 +94,12 @@ def exam_publish_results(request, pk):
     exam = _exam(request, pk)
     if exam.status == Exam.Status.DRAFT:
         raise Http404
-    exam.results_published = request.POST.get("publish") == "1"
+    publish = request.POST.get("publish") == "1"
+    if publish and not services.results_releasable(exam):
+        # Published results include the correct answers: never while anyone can still write.
+        messages.error(request, "Results can be published once the exam is closed and every attempt is submitted.")
+        return redirect("exam_results", pk=pk)
+    exam.results_published = publish
     exam.save(update_fields=["results_published"])
     audit(request, "exam.results_published" if exam.results_published else "exam.results_hidden", target=exam.title, exam=exam.pk)
     return redirect("exam_results", pk=pk)
@@ -188,6 +193,14 @@ def exam_results(request, pk):
     return render(request, "exams/results.html", {"exam": exam, "rows": rows, "avg": avg, "scored": len(scored)})
 
 
+def _csv_safe(value) -> str:
+    """Stop spreadsheet formula injection from student names, roll numbers or PC names."""
+    text = "" if value is None else str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
 @staff_required
 def exam_results_csv(request, pk):
     exam = _exam(request, pk)
@@ -197,7 +210,7 @@ def exam_results_csv(request, pk):
     writer = csv.writer(response)
     writer.writerow(["roll_no", "name", "class", "status", "score", "total", "violations", "submit_reason", "pc", "ip"])
     for r in rows:
-        writer.writerow([r["roll_no"], r["name"], r["class"], r["status"], "" if r["score"] is None else r["score"], r["total"], r["violations"], r["submit_reason"], r["pc"], r["ip"]])
+        writer.writerow([_csv_safe(v) for v in (r["roll_no"], r["name"], r["class"], r["status"], "" if r["score"] is None else r["score"], r["total"], r["violations"], r["submit_reason"], r["pc"], r["ip"])])
     audit(request, "exam.results_export", target=exam.title, exam=exam.pk)
     return response
 

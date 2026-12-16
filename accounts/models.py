@@ -89,6 +89,8 @@ class College(models.Model):
             addr = ipaddress.ip_address(ip)
         except ValueError:
             return False
+        if addr.version == 6 and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
         return any(addr.version == net.version and addr in net for net in networks)
 
 

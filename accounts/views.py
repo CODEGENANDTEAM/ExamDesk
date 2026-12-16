@@ -93,7 +93,7 @@ def staff_list(request):
 @college_admin_required
 @require_POST
 def staff_toggle(request, pk):
-    user = get_object_or_404(User, pk=pk, college=request.college)
+    user = get_object_or_404(User, pk=pk, college=request.college, is_superuser=False)
     if user == request.user:
         messages.error(request, "You cannot deactivate your own account.")
         return redirect("staff_list")
@@ -105,7 +105,7 @@ def staff_toggle(request, pk):
 
 @college_admin_required
 def staff_password(request, pk):
-    user = get_object_or_404(User, pk=pk, college=request.college)
+    user = get_object_or_404(User, pk=pk, college=request.college, is_superuser=False)
     form = SetPasswordSimpleForm(request.POST or None, user=user)
     if request.method == "POST" and form.is_valid():
         user.set_password(form.cleaned_data["password"])

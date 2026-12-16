@@ -24,16 +24,20 @@ def client_ip(request) -> str | None:
     if settings.TRUST_PROXY:
         forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
         if forwarded:
-            candidate = forwarded.split(",")[-1].strip()
-            try:
-                return str(ipaddress.ip_address(candidate))
-            except ValueError:
-                return None
+            return _normalise_ip(forwarded.split(",")[-1].strip())
     remote = request.META.get("REMOTE_ADDR")
+    return _normalise_ip(remote) if remote else None
+
+
+def _normalise_ip(value: str) -> str | None:
+    """Canonical text form; an IPv4-mapped IPv6 peer (::ffff:a.b.c.d) is its IPv4 address."""
     try:
-        return str(ipaddress.ip_address(remote)) if remote else None
+        addr = ipaddress.ip_address(value)
     except ValueError:
         return None
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return str(addr)
 
 
 def rate_limited(key: str, limit: tuple[int, int]) -> bool:
@@ -49,6 +53,17 @@ def rate_limited(key: str, limit: tuple[int, int]) -> bool:
         cache.set(cache_key, 1, timeout=window)
         return False
     return current > count
+
+
+def rate_exceeded(key: str, limit: tuple[int, int]) -> bool:
+    """Peek: has this key already used its budget? (Does not count a hit.)"""
+    count, _window = limit
+    return (cache.get(f"rl:{key}") or 0) >= count
+
+
+def rate_hit(key: str, limit: tuple[int, int]) -> None:
+    """Count one hit (e.g. one failed attempt) against the key's budget."""
+    rate_limited(key, limit)
 
 
 def audit(request_or_none, action: str, *, college=None, target: str = "", actor=None, **detail) -> AuditLog:

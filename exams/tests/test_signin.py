@@ -98,15 +98,18 @@ class SignInTests(ExamDeskTestCase):
 class RateLimitTests(ExamDeskTestCase):
     @override_settings(SIGNIN_RATE_PER_ROLL=(3, 300))
     def test_per_roll_limit(self):
+        self.student.student_id = "STU-1"
+        self.student.save()
         for _ in range(3):
             self.post_json("/exam/api/signin/", {"code": self.exam.code, "roll_no": "R001", "student_id": "bad"})
-        res = self.signin()
+        res = self.signin(student_id="STU-1")
         self.assertEqual(res.status_code, 429)
 
     @override_settings(SIGNIN_RATE_PER_IP=(4, 300))
     def test_per_ip_limit(self):
-        for s in self.students[:4]:
-            self.signin(client=Client(), student=s, REMOTE_ADDR="10.9.9.9")
+        # Failed sign-ins count (successes do not: a lab shares one NAT address).
+        for i in range(4):
+            self.post_json("/exam/api/signin/", {"code": "XXXXXX", "roll_no": f"Z{i}"}, client=Client(), REMOTE_ADDR="10.9.9.9")
         res = self.signin(client=Client(), student=self.students[4], REMOTE_ADDR="10.9.9.9")
         self.assertEqual(res.status_code, 429)
         cache.clear()

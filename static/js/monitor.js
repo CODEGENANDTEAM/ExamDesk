@@ -52,6 +52,8 @@
     st.appendChild(el("span", "pill " + row.status, STATUS_TEXT[row.status] || row.status));
     if (row.submit_reason) st.appendChild(el("div", "small muted", row.submit_reason));
     if (row.refusal) st.appendChild(el("div", "small viol", "refused: " + row.refusal));
+    // The exam page polls every 15 s; a quiet browser was closed, blocked or tampered with.
+    if (row.silent) st.appendChild(el("div", "small viol", "browser silent" + (row.last_seen ? " since " + new Date(row.last_seen).toLocaleTimeString("en-IN") : "")));
     tr.appendChild(st);
     tr.appendChild(el("td", "num", row.attempt ? row.answered + "/" + row.total : "–"));
     var left = el("td", "num mono", "–");

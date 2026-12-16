@@ -8,7 +8,7 @@ import secrets
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 
@@ -148,7 +148,12 @@ def admit(exam: Exam, student: Student, *, token: str, ip: str | None, device: d
         check_exam_window(exam, attempt)
         override = override_for(exam, student)
         if attempt is None:
-            attempt = create_attempt(exam, student, token_hash=token_hash, ip=ip)
+            try:
+                with transaction.atomic():
+                    attempt = create_attempt(exam, student, token_hash=token_hash, ip=ip)
+            except IntegrityError as exc:
+                # Two browsers raced to start the same student's attempt; the other one won.
+                raise ExamError("elsewhere", "You are already signed in to this exam on another PC. Ask your invigilator to allow a move.") from exc
             kind = Attendance.Kind.START
         elif attempt.is_final:
             raise ExamError("submitted", "You have already submitted this exam.")
@@ -254,20 +259,31 @@ def close_exam(exam: Exam) -> int:
 def save_answer(attempt: Attempt, position: int, choice: int | None) -> AttemptQuestion:
     if enforce_deadline(attempt):
         raise ExamError("final", "This exam has been submitted.")
-    if attempt.status == Attempt.Status.LOCKED:
-        raise ExamError("locked", "Your exam is locked. Ask your invigilator.")
-    item = attempt.items.filter(position=position).first()
-    if item is None:
-        raise ExamError("bad_position", "No such question.")
-    if choice is None:
-        item.selected = None
-        item.answered_at = None
-    else:
-        if not isinstance(choice, int) or not 0 <= choice < len(item.option_order):
-            raise ExamError("bad_choice", "No such option.")
-        item.selected_id = item.option_order[choice]
-        item.answered_at = timezone.now()
-    item.save(update_fields=["selected", "answered_at"])
+    with transaction.atomic():
+        # Re-read under the row lock: a submit, lock or time-up committed by a
+        # parallel request after this request loaded the attempt must win.
+        current = Attempt.objects.select_for_update().select_related("exam").get(pk=attempt.pk)
+        if current.is_final or timezone.now() >= current.deadline or current.exam.status == Exam.Status.CLOSED:
+            final = True
+        else:
+            final = False
+            if current.status == Attempt.Status.LOCKED:
+                raise ExamError("locked", "Your exam is locked. Ask your invigilator.")
+            item = current.items.filter(position=position).first()
+            if item is None:
+                raise ExamError("bad_position", "No such question.")
+            if choice is None:
+                item.selected = None
+                item.answered_at = None
+            else:
+                if not isinstance(choice, int) or not 0 <= choice < len(item.option_order):
+                    raise ExamError("bad_choice", "No such option.")
+                item.selected_id = item.option_order[choice]
+                item.answered_at = timezone.now()
+            item.save(update_fields=["selected", "answered_at"])
+    if final:
+        enforce_deadline(current)
+        raise ExamError("final", "This exam has been submitted.")
     broadcast.attempt_changed(attempt)
     return item
 
@@ -286,6 +302,27 @@ def question_payload(attempt: Attempt, position: int) -> dict:
         "options": [texts.get(oid, "") for oid in item.option_order],
         "selected": selected,
     }
+
+
+def results_releasable(exam: Exam) -> bool:
+    """Correct answers may only go out once nobody can still be writing this exam."""
+    if exam.status == Exam.Status.DRAFT:
+        return False
+    if exam.status != Exam.Status.CLOSED and timezone.now() < exam.ends_at:
+        return False
+    return not exam.attempts.exclude(status=Attempt.Status.SUBMITTED).exists()
+
+
+def results_visible(exam: Exam) -> bool:
+    return exam.results_published and results_releasable(exam)
+
+
+def touch(attempt: Attempt) -> None:
+    """Record that this attempt's browser is still talking to us (monitor liveness)."""
+    now = timezone.now()
+    if attempt.last_seen_at is None or now - attempt.last_seen_at >= timedelta(seconds=5):
+        Attempt.objects.filter(pk=attempt.pk).update(last_seen_at=now)
+        attempt.last_seen_at = now
 
 
 def answered_positions(attempt: Attempt) -> list[int]:
@@ -452,6 +489,8 @@ def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSE
         "attestation": college.requires_attestation,
         "allow_unverified": bool(override and override.allow_unverified),
         "allow_move": bool(override and override.allow_move),
+        "last_seen": None,
+        "silent": False,
         "refusal": refusal.reason if refusal is not None and (attempt is None or refusal.created_at > attempt.started_at) else "",
     }
     if attempt is not None:
@@ -475,5 +514,10 @@ def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSE
             ip=attempt.signin_ip or "",
             score=attempt.score,
             submit_reason=attempt.get_submit_reason_display() if attempt.submit_reason else "",
+            last_seen=attempt.last_seen_at.isoformat() if attempt.last_seen_at else None,
+            # The exam page polls every 15 s even when idle; a browser quiet for
+            # much longer than that has been closed, blocked or tampered with.
+            silent=not attempt.is_final
+            and now - (attempt.last_seen_at or attempt.started_at) > timedelta(seconds=settings.SILENT_BROWSER_SECONDS),
         )
     return row
