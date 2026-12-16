@@ -160,6 +160,17 @@ Tests:
 CI (`.github/workflows/ci.yml`) runs the checks, a production-settings check,
 shell syntax and the test suite on every push and pull request.
 
+### Colours
+
+The palette is exactly four colours, set once at the top of `static/css/app.css`:
+Linen `#FBF5EE` (page), Sandstone `#EADCCB` (lines, panels, selected answer),
+Sienna `#8A2E0B` (primary action, links, focus, every lock / violation / danger state)
+and Espresso `#1C1410` (text; muted text is Espresso at 65 %), plus white for text on
+Sienna and card interiors. Everything else (`--primary`, `--danger`, `--success`,
+`--event-*` …) is a semantic variable built from them. In the dark theme Sienna is never
+used for text: danger shows as a Linen label on a Sienna fill, bar or border. Every text
+pair is at least 4.5:1.
+
 ### Fonts
 
 The Ledger look uses Instrument Serif (headings) and Inter Tight (body). Nothing
