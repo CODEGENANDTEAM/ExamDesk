@@ -278,7 +278,12 @@ def describe_admin(e, look: _Lookups) -> dict:
     elif e.action.startswith("permission.") and d.get("scope"):
         flags = [n for n, f in (("create", d.get("can_create")), ("run", d.get("can_run"))) if f]
         outcome = f"{d.get('scope')} grant" + (f": may {' and '.join(flags)}" if flags else "")
-    sentence = label + (f": {target}" if target else "")
+    if e.action == "staff.login":
+        sentence, target = f"{actor} signed in to ExamDesk", target or (e.actor.username if e.actor else "")
+    elif e.action == "audit.export":
+        sentence = f"{actor} exported the {target or 'audit'} log as CSV"
+    else:
+        sentence = f"{actor}: {label[:1].lower() + label[1:]}" + (f" ({target})" if target else "")
     fields = [("Action code", e.action)] + [(k.replace("_", " ").capitalize(), _fmt_value(v)) for k, v in d.items()]
     return {
         "e": e, "label": label, "tone": tone, "icon": TONE_ICONS[tone], "detail": _detail_text(e.detail),
