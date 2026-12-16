@@ -1,0 +1,15 @@
+{% extends "staff_base.html" %}{% load ui %}
+{% block title %}Departments{% endblock %}
+{% block content %}
+<div class="page-header"><div class="titles"><span class="eyebrow">Academics</span><h1>Departments</h1><p class="t-subtitle">Departments group subjects and classes, and can be granted to faculty as a whole.</p></div></div>
+<div class="grid-main">
+  <div>
+    <form class="toolbar" method="get" role="search"><div class="field grow"><label for="dq">Search</label><div class="input-icon">{% icon "search" %}<input id="dq" type="search" name="q" value="{{ q }}" placeholder="Name or code" autocomplete="off"></div></div><button class="btn" type="submit">Search</button>{% if q %}<a class="btn ghost" href="?">Clear</a>{% endif %}</form>
+    <div class="table-wrap"><table class="table responsive">
+      <thead><tr><th>Department</th><th>Code</th><th class="num">Subjects</th><th class="num">Classes</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>{% for d in items %}<tr><td data-label="Department"><strong>{{ d.name }}</strong></td><td data-label="Code" class="mono">{{ d.code|default:"–" }}</td><td data-label="Subjects" class="num">{{ d.n_subjects }}</td><td data-label="Classes" class="num">{{ d.n_classes }}</td><td class="actions"><a class="btn sm" href="{% url 'department_edit' d.pk %}">Edit</a></td></tr>{% empty %}<tr><td colspan="5"><div class="empty">{% icon "building" %}<strong>{% if q %}No department matches{% else %}No departments yet{% endif %}</strong><p>Add your departments, then link subjects and classes to them.</p></div></td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+  <form method="post" class="panel" novalidate>{% csrf_token %}<div class="panel-head"><h2>Add a department</h2></div><div class="panel-body stack">{% include "_form.html" %}<div class="form-actions"><button class="btn primary" type="submit">Add department</button></div></div></form>
+</div>
+{% endblock %}

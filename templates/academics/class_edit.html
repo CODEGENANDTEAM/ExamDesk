@@ -1,9 +1,9 @@
-{% extends "base.html" %}
+{% extends "staff_base.html" %}{% load ui %}
 {% block title %}{{ group.name }}{% endblock %}
 {% block content %}
-<div class="page-head"><h1>{{ group.name }}</h1></div>
-<form method="post" class="form">{% csrf_token %}{% include "_form.html" %}
-  <div class="form-actions"><button class="btn primary" type="submit">Save</button><a class="btn" href="{% url 'class_list' %}">Cancel</a></div>
+<div class="page-header"><div class="titles"><nav class="breadcrumb" aria-label="Breadcrumb"><a href="{% url 'class_list' %}">Classes</a><span class="sep">/</span><span>{{ group.name }}</span></nav><h1>{{ group.name }}</h1></div></div>
+<form method="post" class="form" novalidate>{% csrf_token %}{% include "_form.html" %}
+  <div class="form-actions"><button class="btn primary" type="submit">Save</button><a class="btn ghost" href="{% url 'class_list' %}">Cancel</a></div>
 </form>
-<form method="post" class="section" data-confirm="Delete this class? Students stay, without a class.">{% csrf_token %}<input type="hidden" name="delete" value="1"><button class="btn danger" type="submit">Delete class</button><p class="help small muted">Students in this class stay, without a class.</p></form>
+<form method="post" class="form-section section form" data-confirm="Delete this class? Its students stay, without a class." data-confirm-title="Delete class" data-confirm-label="Delete" data-confirm-danger>{% csrf_token %}<input type="hidden" name="delete" value="1"><h2>Delete</h2><p class="help">Students in this class are kept, without a class. Past examinations keep their records.</p><div><button class="btn danger" type="submit">Delete class</button></div></form>
 {% endblock %}

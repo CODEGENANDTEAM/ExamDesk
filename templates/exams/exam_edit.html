@@ -1,11 +1,35 @@
-{% extends "base.html" %}
-{% block title %}{% if exam %}Edit exam{% else %}New exam{% endif %}{% endblock %}
+{% extends "staff_base.html" %}{% load ui %}
+{% block title %}{% if exam %}Edit examination{% else %}New examination{% endif %}{% endblock %}
 {% block content %}
-<div class="page-head"><h1>{% if exam %}Edit {{ exam.title }}{% else %}New exam{% endif %}</h1></div>
-<form method="post" class="form">{% csrf_token %}
-  {% include "_form.html" %}
-  <datalist id="question-counts">{% for n in counts %}<option value="{{ n }}">{% endfor %}</datalist>
-  <p class="small muted">Each student gets their own random draw from the selected topics (all topics when none is ticked), in their own order, with options shuffled. Times are India Standard Time.</p>
-  <div class="form-actions"><button class="btn primary" type="submit">Save draft</button><a class="btn" href="{% if exam %}{% url 'exam_detail' exam.pk %}{% else %}{% url 'staff_dashboard' %}{% endif %}">Cancel</a></div>
+<div class="page-header"><div class="titles">
+  <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{% url 'exam_list' %}">Examinations</a><span class="sep">/</span><span>{% if exam %}{{ exam.title }}{% else %}New{% endif %}</span></nav>
+  <h1>{% if exam %}Edit examination{% else %}New examination{% endif %}</h1>
+  <p class="t-subtitle">Every student gets their own random draw from the pool, in their own order, with the options shuffled. Times are India Standard Time.</p></div></div>
+<form method="post" class="form wide" novalidate>{% csrf_token %}
+  {% if form.non_field_errors %}<div class="notice error" role="alert">{% icon "alert" %}<div class="body">{% for e in form.non_field_errors %}<span>{{ e }}</span>{% endfor %}</div></div>{% endif %}
+  <div class="form-grid">
+    {% with field=form.title wide=1 %}{% include "_field.html" %}{% endwith %}
+    {% with field=form.subject %}{% include "_field.html" %}{% endwith %}
+    {% with field=form.duration_minutes %}{% include "_field.html" %}{% endwith %}
+  </div>
+  <section class="form-section"><h2>Marks</h2>
+    <div class="form-grid">
+      {% with field=form.num_questions %}{% include "_field.html" %}{% endwith %}
+      {% with field=form.marks_per_question %}{% include "_field.html" %}{% endwith %}
+    </div>
+    <p class="notice info" aria-live="polite">{% icon "check" %}<span>Total marks: <strong data-total-marks>{{ form.instance.total_marks|default:"–" }}</strong> <span class="muted">(questions × marks per question)</span></span></p>
+    <datalist id="question-counts">{% for n in counts %}<option value="{{ n }}">{% endfor %}</datalist>
+  </section>
+  <section class="form-section"><h2>Schedule</h2>
+    <div class="form-grid">
+      {% with field=form.starts_at %}{% include "_field.html" %}{% endwith %}
+      {% with field=form.ends_at %}{% include "_field.html" %}{% endwith %}
+    </div>
+  </section>
+  <section class="form-section"><h2>Who and what</h2>
+    {% with field=form.classes %}{% include "_field.html" %}{% endwith %}
+    {% with field=form.topics %}{% include "_field.html" %}{% endwith %}
+  </section>
+  <div class="form-actions"><button class="btn primary" type="submit">Save draft</button><a class="btn ghost" href="{% if exam %}{% url 'exam_detail' exam.pk %}{% else %}{% url 'exam_list' %}{% endif %}">Cancel</a></div>
 </form>
 {% endblock %}

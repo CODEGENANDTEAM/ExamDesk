@@ -1,13 +1,16 @@
-{% extends "base.html" %}
-{% block title %}Welcome{% endblock %}
+{% extends "public_base.html" %}{% load ui %}
+{% block title %}Secure examinations{% endblock %}
+{% block main_class %}landing{% endblock %}
+{% block bar_right %}<span class="who"><a href="{% url 'login' %}">Staff sign-in</a></span>{% endblock %}
 {% block content %}
-<section class="hero">
-  <div class="eyebrow">Secure MCQ examinations for college labs</div>
-  <h1>One student, one paper, one PC.</h1>
-  <p>Every student gets their own randomly drawn questions in their own order. Answers save as they are chosen, the clock runs on the server, and invigilators see every desk live.</p>
-  <div class="row">
-    <a class="btn primary big" href="{% url 'exam_signin' %}">I am a student: start my exam</a>
-    <a class="btn big" href="{% url 'login' %}">Faculty / admin sign in</a>
-  </div>
-</section>
+<div>
+  <span class="eyebrow">Secure MCQ examinations for college laboratories</span>
+  <h1 class="section-sm">One student, one paper, <em>one verified PC.</em></h1>
+  <p class="t-lede">Every student receives their own randomly drawn paper. Answers save as they are chosen, the clock runs on the server, and invigilators see every desk live. Correct answers never reach the browser.</p>
+  <p class="landing-facts"><span><b>Server-controlled</b> timer and submission</span><span><b>Lab PCs</b> verified through AxonDesk</span><span><b>Every action</b> audit-logged</span></p>
+</div>
+<div class="entry">
+  <a class="entry-link primary" href="{% url 'exam_signin' %}"><span><strong>Start my examination</strong><span>Students: exam code, roll number and student ID</span></span>{% icon "arrow-right" "lg" %}</a>
+  <a class="entry-link" href="{% url 'login' %}"><span><strong>Faculty and administrators</strong><span>Create, schedule and invigilate examinations</span></span>{% icon "arrow-right" "lg" %}</a>
+</div>
 {% endblock %}

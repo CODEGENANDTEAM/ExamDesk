@@ -16,10 +16,11 @@
   var ATTEST_EVERY = (parseInt(root.getAttribute("data-attest-interval"), 10) || 60) * 1000;
   var QUEUE_KEY = "examdesk-pending-answers";
   var LETTERS = "ABCDEF";
+  var MARK_KEY = "examdesk-pending-marks";
 
   var $ = function (id) { return document.getElementById(id); };
   var state = {
-    status: "in_progress", total: 0, answered: {}, current: 1, deadline: 0, attestation: false,
+    status: "in_progress", total: 0, answered: {}, marked: {}, current: 1, deadline: 0, attestation: false,
     phase: "", startAt: 0, warnAt: 0, ack: false, finalWarning: false, canRecover: false, deviceVerified: false
   };
   var booted = false;     // first state received
@@ -29,6 +30,8 @@
   var finished = false;
   var question = null;
   var pending = loadQueue();
+  var pendingMarks = loadMarks();
+  var markFlushing = false;
   var flushing = false;
   var lastReport = {};
   var devtoolsOpen = false, smallWindow = false;
@@ -51,11 +54,19 @@
   function saveQueue() {
     try { localStorage.setItem(QUEUE_KEY, JSON.stringify(pending)); } catch (e) { /* storage full or blocked */ }
   }
+  function loadMarks() {
+    try { return JSON.parse(localStorage.getItem(MARK_KEY) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function saveMarks() {
+    try { localStorage.setItem(MARK_KEY, JSON.stringify(pendingMarks)); } catch (e) { /* ignore */ }
+  }
 
-  function setSaveState(text, offline) {
+  // Quiet save indicator: saved / saving / offline.
+  function setSaveState(text, offline, saving) {
     var el = $("save-state");
     el.textContent = text;
     el.classList.toggle("offline", !!offline);
+    el.classList.toggle("saving", !!saving);
   }
 
   // ------------------------------------------------------------------ state
@@ -80,8 +91,14 @@
       state.answered = {};
       s.answered.forEach(function (p) { state.answered[p] = true; });
       Object.keys(pending).forEach(function (p) { state.answered[p] = pending[p] !== null; });
-      paintNav();
     }
+    if (Array.isArray(s.marked) && s.status !== "submitted") {
+      state.marked = {};
+      s.marked.forEach(function (p) { state.marked[p] = true; });
+      Object.keys(pendingMarks).forEach(function (p) { state.marked[p] = !!pendingMarks[p]; });
+    }
+    paintNav();
+    paintTrust(s);
     state.attestation = !!s.attestation;
     state.status = s.status;
     if (s.status === "submitted") return finish(s.submit_reason);
@@ -123,20 +140,28 @@
     $("ov-fullscreen").hidden = !!document.fullscreenElement;
   }
 
-  function mark(id, ok, text) {
-    var li = $(id);
-    li.textContent = text;
-    li.classList.toggle("ok", ok === true);
-    li.classList.toggle("bad", ok === false);
+  // Readiness checks: a status label with text, never colour alone.
+  function check(id, ok, text) {
+    var span = $(id);
+    span.textContent = text;
+    span.className = "status " + (ok === true ? "ok" : ok === false ? "danger" : "muted");
   }
   function updateChecks() {
-    mark("chk-conn", connOk, connOk ? "Connection: ready" : "Connection: offline, retrying");
+    check("chk-conn", connOk, connOk ? "Ready" : "Offline, retrying");
     var fsOk = !!(document.fullscreenEnabled && document.documentElement.requestFullscreen);
-    mark("chk-fs", fsOk, fsOk ? "Full screen: ready" : "Full screen: not available in this browser. Tell your invigilator.");
+    check("chk-fs", fsOk, fsOk ? "Ready" : "Not available: tell your invigilator");
     var extended = window.screen && window.screen.isExtended === true;
-    mark("chk-mon", !extended, extended ? "Single monitor: a second monitor is connected. Disconnect it." : "Single monitor: ready");
-    $("chk-pc").hidden = !state.attestation;
-    if (state.attestation) mark("chk-pc", state.deviceVerified, state.deviceVerified ? "Lab PC: verified" : "Lab PC: not verified yet");
+    check("chk-mon", !extended, extended ? "Second monitor connected: disconnect it" : "Ready");
+    $("chk-pc-row").hidden = !state.attestation;
+    if (state.attestation) check("chk-pc", state.deviceVerified, state.deviceVerified ? "Verified" : "Not verified yet");
+  }
+  // Header: verified identity, lab PC, active session (all from the server's state).
+  function paintTrust(s) {
+    var pc = $("trust-pc");
+    var label = pc.querySelector("span");
+    if (s.pc) { label.textContent = s.pc; pc.classList.remove("no"); }
+    else if (s.attestation) { label.textContent = "Not verified"; pc.classList.add("no"); }
+    else { label.textContent = "Not required"; pc.classList.add("no"); }
   }
 
   // At a phase boundary, ask the server (spread over a moment so a lab does not hit it at once).
@@ -151,7 +176,7 @@
   function refreshState(boot) {
     return api("GET", "/exam/api/state/" + (boot ? "?boot=1" : "")).then(applyState).catch(function () {
       connOk = false;
-      if (!booted) $("ov-boot").firstElementChild.textContent = "Cannot reach ExamDesk. Retrying…";
+      if (!booted) $("boot-text").textContent = "Cannot reach ExamDesk. Retrying…";
       else if (state.phase === "waiting" && !state.ack) updateChecks();
       setSaveState("Offline: retrying…", true);
     });
@@ -166,12 +191,14 @@
   function finish(reason) {
     if (finished) return;
     finished = true;
+    var dlg = $("submit-dialog");
+    if (dlg.open) dlg.close();
     $("ov-locked").hidden = true;
     $("ov-fullscreen").hidden = true;
     show(null);
     $("done-reason").textContent = (reason ? reason + ". " : "") + "Your answers have been recorded. You may leave when your invigilator says so.";
     $("ov-done").hidden = false;
-    try { localStorage.removeItem(QUEUE_KEY); } catch (e) { /* ignore */ }
+    try { localStorage.removeItem(QUEUE_KEY); localStorage.removeItem(MARK_KEY); } catch (e) { /* ignore */ }
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {});
   }
 
@@ -188,15 +215,28 @@
     }
     paintNav();
   }
+  function counts() {
+    var answered = [], open = [], marked = [];
+    for (var i = 1; i <= state.total; i++) {
+      if (state.answered[i]) answered.push(i); else open.push(i);
+      if (state.marked[i]) marked.push(i);
+    }
+    return { answered: answered, open: open, marked: marked };
+  }
   function paintNav() {
-    var count = 0;
     Array.prototype.forEach.call($("nav").children, function (b) {
       var p = b.getAttribute("data-pos");
-      b.classList.toggle("answered", !!state.answered[p]);
-      b.classList.toggle("current", String(state.current) === p);
-      if (state.answered[p]) count++;
+      var a = !!state.answered[p], m = !!state.marked[p], cur = String(state.current) === p;
+      b.classList.toggle("answered", a);
+      b.classList.toggle("marked", m);
+      if (cur) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+      b.setAttribute("aria-label", "Question " + p + ", " + (a ? "answered" : "unanswered") + (m ? ", marked for review" : "") + (cur ? ", current" : ""));
     });
-    $("answered-count").textContent = count + " of " + state.total + " answered";
+    var c = counts();
+    $("count-answered").textContent = c.answered.length;
+    $("count-open").textContent = c.open.length;
+    $("count-marked").textContent = c.marked.length;
+    $("progress-bar").style.width = (state.total ? Math.round(100 * c.answered.length / state.total) : 0) + "%";
   }
   $("nav").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-pos]");
@@ -242,17 +282,23 @@
 
   function renderQuestion() {
     if (!question) return;
-    $("qnum").textContent = "Question " + question.position + " of " + question.total;
+    $("qnum").textContent = "Question " + question.position;
+    $("qof").textContent = "of " + question.total;
+    $("qmarks").textContent = "· " + (question.marks || 1) + " mark" + ((question.marks || 1) === 1 ? "" : "s");
     drawText($("qtext"), question.text, 19, "500", true);
+    $("qtext").setAttribute("aria-label", "Question " + question.position);
     var box = $("options");
     box.textContent = "";
     question.options.forEach(function (text, i) {
       var b = document.createElement("button");
       b.type = "button";
-      b.className = "option" + (question.selected === i ? " selected" : "");
+      b.className = "option";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", question.selected === i ? "true" : "false");
+      b.setAttribute("aria-label", "Option " + LETTERS[i]);
       b.setAttribute("data-choice", String(i));
       var letter = document.createElement("span");
-      letter.className = "letter";
+      letter.className = "key";
       letter.textContent = LETTERS[i];
       var c = document.createElement("canvas");
       c.className = "qcanvas";
@@ -261,8 +307,13 @@
       box.appendChild(b);
       drawText(c, text, 16, "400");
     });
+    var marked = !!state.marked[question.position];
+    var rb = $("review-btn");
+    rb.setAttribute("aria-pressed", marked ? "true" : "false");
+    rb.querySelector("span").textContent = marked ? "Marked for review" : "Mark for review";
     $("prev-btn").disabled = question.position <= 1;
     $("next-btn").disabled = question.position >= question.total;
+    $("qpane").scrollTop = 0;
   }
 
   function loadQuestion(pos) {
@@ -285,6 +336,53 @@
     choose(parseInt(b.getAttribute("data-choice"), 10));
   });
   $("clear-btn").addEventListener("click", function () { if (question && state.status === "in_progress") choose(null); });
+  $("review-btn").addEventListener("click", function () { if (question && state.status === "in_progress") toggleMark(); });
+
+  // ------------------------------------------------------------------ mark for review (persisted server-side)
+  function toggleMark() {
+    var pos = question.position;
+    var next = !state.marked[pos];
+    state.marked[pos] = next;
+    pendingMarks[pos] = next;
+    saveMarks();
+    renderQuestion();
+    paintNav();
+    flushMarks();
+  }
+  function flushMarks() {
+    if (markFlushing || finished) return;
+    var keys = Object.keys(pendingMarks);
+    if (!keys.length) return;
+    markFlushing = true;
+    var pos = keys[0], val = pendingMarks[pos];
+    api("POST", "/exam/api/mark/", { position: parseInt(pos, 10), marked: !!val }).then(function (res) {
+      markFlushing = false;
+      if (res._status === 401) return signedOut(res.message);
+      if (res.ok || res._status === 400 || res._status === 404) {
+        if (pendingMarks[pos] === val) delete pendingMarks[pos];
+        saveMarks();
+        return flushMarks();
+      }
+      applyState(res);
+    }).catch(function () { markFlushing = false; setTimeout(flushMarks, 3000); });
+  }
+
+  // ------------------------------------------------------------------ keyboard: 1-6 / A-F choose, arrows move, M marks
+  document.addEventListener("keydown", function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey || finished || !question || state.status !== "in_progress" || !armed) return;
+    if ($("submit-dialog").open) return;
+    var t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+    var k = (e.key || "").toLowerCase();
+    var n = question.options.length;
+    var idx = -1;
+    if (/^[1-6]$/.test(k)) idx = parseInt(k, 10) - 1;
+    else if (k.length === 1 && "abcdef".indexOf(k) >= 0) idx = "abcdef".indexOf(k);
+    if (idx >= 0 && idx < n) { e.preventDefault(); choose(idx); return; }
+    if (k === "arrowright" && question.position < question.total) { e.preventDefault(); loadQuestion(question.position + 1); }
+    else if (k === "arrowleft" && question.position > 1) { e.preventDefault(); loadQuestion(question.position - 1); }
+    else if (k === "m") { e.preventDefault(); toggleMark(); }
+  });
   $("prev-btn").addEventListener("click", function () { if (question) loadQuestion(question.position - 1); });
   $("next-btn").addEventListener("click", function () { if (question) loadQuestion(question.position + 1); });
 
@@ -304,7 +402,7 @@
     var keys = Object.keys(pending);
     if (!keys.length) { setSaveState("All answers saved"); return; }
     flushing = true;
-    setSaveState("Saving…");
+    setSaveState("Saving…", false, true);
     var pos = keys[0], choice = pending[pos];
     api("POST", "/exam/api/answer/", { position: parseInt(pos, 10), choice: choice }).then(function (res) {
       flushing = false;
@@ -324,7 +422,7 @@
       setTimeout(flush, 3000);
     });
   }
-  window.addEventListener("online", flush);
+  window.addEventListener("online", function () { flush(); flushMarks(); });
 
   // ------------------------------------------------------------------ timer
   function clock(sec) {
@@ -354,10 +452,10 @@
     if (finished) return;
     tickTimeline();
     var left = Math.max(0, Math.round((state.deadline - Date.now()) / 1000));
-    var m = Math.floor(left / 60), s = left % 60;
-    var t = $("timer");
-    t.textContent = (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
-    t.classList.toggle("low", left <= 60);
+    var h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), s = left % 60;
+    $("timer-value").textContent = (h ? h + ":" : "") + (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+    $("timer").classList.toggle("low", left <= 60);
+    $("timer").setAttribute("aria-label", "Time left: " + (h ? h + " hours " : "") + m + " minutes");
     if (left === 0 && state.deadline) {
       // The server closes the attempt itself; ask it for the final state.
       flush();
@@ -491,39 +589,47 @@
     }).catch(function () { setTimeout(attestLoop, ATTEST_EVERY); });
   }
 
-  // ------------------------------------------------------------------ submit
-  $("submit-btn").addEventListener("click", function () {
-    if (state.status !== "in_progress") return;
-    var answered = Object.keys(state.answered).filter(function (k) { return state.answered[k]; }).length;
-    var ov = document.createElement("div");
-    ov.className = "overlay";
-    ov.setAttribute("role", "dialog");
-    ov.setAttribute("aria-modal", "true");
-    ov.setAttribute("aria-labelledby", "confirm-title");
-    var h = document.createElement("h1"); h.id = "confirm-title"; h.textContent = "Submit your exam?";
-    var p = document.createElement("p"); p.textContent = "You answered " + answered + " of " + state.total + " questions. After submitting you cannot change any answer.";
-    var row = document.createElement("div"); row.className = "row center";
-    var yes = document.createElement("button"); yes.type = "button"; yes.className = "btn primary big"; yes.textContent = "Yes, submit";
-    var no = document.createElement("button"); no.type = "button"; no.className = "btn big"; no.textContent = "Go back";
-    row.appendChild(no); row.appendChild(yes);
-    ov.appendChild(h); ov.appendChild(p); ov.appendChild(row);
-    document.body.appendChild(ov);
-    no.focus();
-    no.addEventListener("click", function () { ov.remove(); });
-    yes.addEventListener("click", function () {
-      if (yes.disabled) return;
-      yes.disabled = true; no.disabled = true;
-      yes.classList.add("is-loading"); yes.setAttribute("aria-busy", "true");
-      var waitFlush = function (n) {
-        if (Object.keys(pending).length && n > 0) { flush(); return setTimeout(function () { waitFlush(n - 1); }, 500); }
-        api("POST", "/exam/api/submit/", {}).then(function (res) { ov.remove(); applyState(res); })
-          .catch(function () {
-            yes.disabled = false; no.disabled = false; yes.classList.remove("is-loading"); yes.removeAttribute("aria-busy");
-            setSaveState("Offline: submit not sent", true);
-          });
-      };
-      waitFlush(20);
+  // ------------------------------------------------------------------ submit (confirmation with counts)
+  function jumpButtons(box, list) {
+    box.textContent = "";
+    list.forEach(function (p) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = String(p);
+      b.setAttribute("aria-label", "Go to question " + p);
+      b.addEventListener("click", function () { $("submit-dialog").close(); loadQuestion(p); });
+      box.appendChild(b);
     });
+  }
+  $("submit-btn").addEventListener("click", function () {
+    if (state.status !== "in_progress" || !state.ack || state.phase !== "live") return;
+    var c = counts();
+    $("sum-answered").textContent = c.answered.length;
+    $("sum-open").textContent = c.open.length;
+    $("sum-marked").textContent = c.marked.length;
+    $("sum-open-row").hidden = !c.open.length;
+    $("sum-marked-row").hidden = !c.marked.length;
+    jumpButtons($("sum-open-list"), c.open);
+    jumpButtons($("sum-marked-list"), c.marked);
+    $("sum-time").textContent = $("timer-value").textContent;
+    var dlg = $("submit-dialog");
+    dlg.showModal();
+    $("submit-cancel").focus();
+  });
+  $("submit-cancel").addEventListener("click", function () { $("submit-dialog").close(); });
+  $("submit-dialog").addEventListener("cancel", function (e) { if ($("submit-confirm").disabled) e.preventDefault(); });
+  $("submit-confirm").addEventListener("click", function () {
+    var yes = $("submit-confirm"), no = $("submit-cancel");
+    if (yes.disabled) return;
+    yes.disabled = true; no.disabled = true;
+    yes.classList.add("is-loading"); yes.setAttribute("aria-busy", "true");
+    var reset = function () { yes.disabled = false; no.disabled = false; yes.classList.remove("is-loading"); yes.removeAttribute("aria-busy"); };
+    var waitFlush = function (n) {
+      if ((Object.keys(pending).length || Object.keys(pendingMarks).length) && n > 0) { flush(); flushMarks(); return setTimeout(function () { waitFlush(n - 1); }, 500); }
+      api("POST", "/exam/api/submit/", {}).then(function (res) { reset(); $("submit-dialog").close(); applyState(res); })
+        .catch(function () { reset(); setSaveState("Offline: submit not sent", true); });
+    };
+    waitFlush(20);
   });
 
   // ------------------------------------------------------------------ start
@@ -543,6 +649,7 @@
     checkMonitors();
     checkWindow();
     flush();
+    flushMarks();
     render();
   }
   var SECOND_MONITOR = "A second monitor is connected. Disconnect it (or ask your invigilator), then try again.";
@@ -619,4 +726,6 @@
   })();
   setTimeout(attestLoop, ATTEST_EVERY);
   window.addEventListener("resize", function () { if (question) renderQuestion(); });
+  // Canvas text needs the bundled font: redraw once Inter Tight has loaded.
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { if (question) renderQuestion(); paintWatermark(); });
 })();

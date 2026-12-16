@@ -1,22 +1,25 @@
-{% extends "base.html" %}
+{% extends "staff_base.html" %}{% load ui %}
 {% block title %}Question bank{% endblock %}
 {% block content %}
-<div class="page-head"><div><div class="eyebrow">{{ college.name }}</div><h1>Question bank</h1></div>
-  <div class="row"><a class="btn" href="{% url 'question_import' %}">Import CSV / Excel</a><a class="btn primary" href="{% url 'question_new' %}">Add question</a></div></div>
-<form method="get" class="filter-bar" role="search">
-  <label for="topic-filter">Topic</label>
-  <select id="topic-filter" name="topic" data-autosubmit><option value="">All topics</option>{% for t in topics %}<option value="{{ t.pk }}"{% if selected == t.pk|stringformat:"s" %} selected{% endif %}>{{ t.name }} ({{ t.n }})</option>{% endfor %}</select>
-  <span class="muted small">{{ page.paginator.count }} question{{ page.paginator.count|pluralize }}</span>
+<div class="page-header"><div class="titles"><span class="eyebrow">Examinations</span><h1>Question bank</h1></div>
+  <div class="actions"><a class="btn" href="{% url 'question_import' %}">{% icon "upload" %}Import</a><a class="btn primary" href="{% url 'question_new' %}">{% icon "plus" %}Add question</a></div></div>
+<form method="get" class="toolbar" role="search">
+  <div class="field grow"><label for="qq">Search</label><div class="input-icon">{% icon "search" %}<input id="qq" type="search" name="q" value="{{ q }}" placeholder="Question or option text" autocomplete="off"></div></div>
+  <div class="field"><label for="subject-filter">Subject</label><div class="select" data-select><select id="subject-filter" name="subject" data-autosubmit><option value="">All subjects</option><option value="none"{% if subject == "none" %} selected{% endif %}>No subject</option>{% for s in subjects %}<option value="{{ s.pk }}"{% if subject == s.pk|stringformat:"s" %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></div></div>
+  <div class="field"><label for="topic-filter">Topic</label><div class="select" data-select><select id="topic-filter" name="topic" data-autosubmit><option value="">All topics</option>{% for t in topics %}<option value="{{ t.pk }}"{% if selected == t.pk|stringformat:"s" %} selected{% endif %}>{{ t.name }} ({{ t.n }})</option>{% endfor %}</select></div></div>
+  <button class="btn" type="submit">Apply</button>{% if q or subject or selected %}<a class="btn ghost" href="?">Clear</a>{% endif %}
+  <span class="count">{{ page.paginator.count }} question{{ page.paginator.count|pluralize }}</span>
 </form>
-<div class="section">
+<div class="panel">
 {% for q in page %}
-  <div class="review-item">
-    <div class="q-head"><strong class="qtext">{{ q.text }}</strong><div class="row"><a class="btn small" href="{% url 'question_edit' q.pk %}">Edit</a>
-      <form method="post" action="{% url 'question_delete' q.pk %}" class="inline-form" data-confirm="Remove this question from the bank?">{% csrf_token %}<button class="btn small danger" type="submit">Remove</button></form></div></div>
-    <ol type="A">{% for o in q.options.all %}<li{% if o.is_correct %} class="correct"{% endif %}>{{ o.text }}</li>{% endfor %}</ol>
-    <div class="small muted">{% for t in q.topics.all %}<span class="pill">{{ t.name }}</span> {% endfor %}</div>
-  </div>
-{% empty %}<p class="muted">No questions yet.</p>{% endfor %}
+  <article class="question-card">
+    <div class="head"><div class="q">{{ q.text }}</div>
+      <div class="cluster"><a class="btn sm" href="{% url 'question_edit' q.pk %}">Edit</a>
+        <form method="post" action="{% url 'question_delete' q.pk %}" class="inline-form" data-confirm="Remove this question from the bank? Past attempts keep it." data-confirm-title="Remove question" data-confirm-label="Remove" data-confirm-danger>{% csrf_token %}<button class="btn sm ghost" type="submit">Remove</button></form></div></div>
+    <ol class="option-list">{% for o in q.options.all %}<li{% if o.is_correct %} class="correct"{% endif %}><span>{{ o.text }}</span>{% if o.is_correct %}<span class="status ok plain">Correct</span>{% endif %}</li>{% endfor %}</ol>
+    <div class="tags">{% if q.subject %}<span class="tag">{{ q.subject }}</span>{% endif %}{% for t in q.topics.all %}<span class="tag">{{ t.name }}</span>{% endfor %}</div>
+  </article>
+{% empty %}<div class="empty">{% icon "bank" %}<strong>{% if q or subject or selected %}No question matches{% else %}The question bank is empty{% endif %}</strong><p>Add questions one at a time, or import a spreadsheet.</p><div class="cluster"><a class="btn sm primary" href="{% url 'question_new' %}">Add question</a><a class="btn sm" href="{% url 'question_import' %}">Import</a></div></div>{% endfor %}
 </div>
-{% with filter_name="topic" %}{% include "_pager.html" %}{% endwith %}
+{% include "_pager.html" %}
 {% endblock %}

@@ -1,49 +1,54 @@
-{% extends "base.html" %}{% load static %}
+{% extends "staff_base.html" %}{% load static ui %}
 {% block title %}Monitor · {{ exam.title }}{% endblock %}
-{% block page_class %}wide{% endblock %}
 {% block content %}
-<div class="page-head"><div><div class="eyebrow">Live monitor · code <span class="mono">{{ exam.code }}</span></div><h1>{{ exam.title }}</h1></div>
-  <div class="row"><a class="btn" href="{% url 'exam_projector' exam.pk %}">Projector</a><a class="btn" href="{% url 'exam_results' exam.pk %}">Results</a></div></div>
-<div id="monitor" data-exam="{{ exam.pk }}" data-data-url="{% url 'monitor_data' exam.pk %}" data-action-url="/staff/exams/{{ exam.pk }}/students/0/action/" data-detail-url="/staff/exams/{{ exam.pk }}/students/0/" data-ws="/ws/monitor/{{ exam.pk }}/">
-  <div class="alerts" id="alerts" aria-live="assertive"></div>
-  <div class="monitor-bar">
-    <span><span class="live-dot" id="live-dot"></span><span id="live-text">connecting…</span></span>
-    <span id="counts" class="muted"></span>
-    <span class="spacer"></span>
-    <div class="filters" id="filters" role="group" aria-label="Filter students">
-      <button type="button" class="btn small on" aria-pressed="true" data-filter="all">All</button>
-      <button type="button" class="btn small" aria-pressed="false" data-filter="pre">Waiting</button>
-      <button type="button" class="btn small" aria-pressed="false" data-filter="locked">Locked</button>
-      <button type="button" class="btn small" aria-pressed="false" data-filter="in_progress">Writing</button>
-      <button type="button" class="btn small" aria-pressed="false" data-filter="not_started">Not started</button>
-      <button type="button" class="btn small" aria-pressed="false" data-filter="submitted">Submitted</button>
-    </div>
+<div class="page-header">
+  <div class="titles">
+    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{% url 'exam_detail' exam.pk %}">{{ exam.title }}</a><span class="sep">/</span><span>Live monitor</span></nav>
+    <h1>Invigilation</h1>
+    <div class="cluster"><span class="live-indicator" id="live-text" role="status">Connecting…</span><span class="code-chip" aria-label="Sign-in code">{{ exam.code }}</span><span class="muted small">{{ exam.starts_at|date:"H:i" }} – {{ exam.ends_at|date:"H:i" }} IST · {{ exam.duration_minutes }} min</span></div>
   </div>
-  <div class="table-wrap"><table class="monitor">
-    <thead><tr><th>Roll no</th><th>Name</th><th>Status</th><th class="num">Answered</th><th class="num">Time left</th><th class="num">Violations</th><th>Latest</th><th>PC</th><th>Actions</th></tr></thead>
-    <tbody id="rows"><tr><td colspan="9" class="muted">Loading…</td></tr></tbody>
+  <div class="actions"><a class="btn" href="{% url 'exam_projector' exam.pk %}">{% icon "projector" %}Projector</a><a class="btn" href="{% url 'exam_results' exam.pk %}">Results</a></div>
+</div>
+<div id="monitor" data-exam="{{ exam.pk }}" data-data-url="{% url 'monitor_data' exam.pk %}" data-action-url="/staff/exams/{{ exam.pk }}/students/0/action/" data-detail-url="/staff/exams/{{ exam.pk }}/students/0/" data-ws="/ws/monitor/{{ exam.pk }}/">
+  <p class="summary-line" id="summary" aria-live="polite"><span><b data-sum="total">–</b> enrolled</span><span><b data-sum="attempting">–</b> attempting</span><span><b data-sum="submitted">–</b> submitted</span><span><b data-sum="yet">–</b> yet to begin</span><span class="attention"><b data-sum="attention">–</b> need attention</span><span><b data-sum="pre">–</b> in waiting room / warning</span></p>
+  <div class="alerts" id="alerts" aria-live="assertive"></div>
+  <div class="toolbar">
+    <div class="field grow"><label for="mon-search">Search</label><div class="input-icon">{% icon "search" %}<input id="mon-search" type="search" placeholder="Roll number, name or PC" autocomplete="off"></div></div>
+    <div class="field"><span class="label" id="filter-label">Show</span>
+      <div class="segmented" id="filters" role="group" aria-labelledby="filter-label">
+        <button type="button" aria-pressed="true" data-filter="all">All <span class="n" data-n="all"></span></button>
+        <button type="button" aria-pressed="false" data-filter="attention">Attention <span class="n" data-n="attention"></span></button>
+        <button type="button" aria-pressed="false" data-filter="in_progress">Writing <span class="n" data-n="in_progress"></span></button>
+        <button type="button" aria-pressed="false" data-filter="pre">Waiting <span class="n" data-n="pre"></span></button>
+        <button type="button" aria-pressed="false" data-filter="locked">Locked <span class="n" data-n="locked"></span></button>
+        <button type="button" aria-pressed="false" data-filter="not_started">Not started <span class="n" data-n="not_started"></span></button>
+        <button type="button" aria-pressed="false" data-filter="submitted">Submitted <span class="n" data-n="submitted"></span></button>
+      </div></div>
+  </div>
+  <div class="table-wrap"><table class="table dense monitor responsive">
+    <thead><tr><th>Student</th><th>Status</th><th class="num">Answered</th><th class="num">Time left</th><th>Last activity</th><th class="num">Violations</th><th>Lab PC</th><th>Submitted</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody id="rows"><tr><td colspan="9"><div class="empty compact"><span>Loading the room…</span></div></td></tr></tbody>
   </table></div>
 
-  <dialog class="modal" id="recovery-dialog" aria-labelledby="rec-title">
-    <div class="modal-body" id="rec-form-view">
-      <div class="eyebrow">Recovery code</div>
-      <h2 id="rec-title">Issue a recovery code</h2>
-      <p id="rec-who" class="small"></p>
-      <div><h3>Violations recorded</h3>
-        <div class="viol-list"><table><thead><tr><th>Time</th><th>Event</th><th>Result</th></tr></thead><tbody id="rec-viols"></tbody></table></div></div>
-      <div class="notice warning">The code reopens this student's exam once (a locked exam is unlocked; an auto-submitted one resumes with the time it had left). After that the student is on final warning: the next violation submits the exam for good, and no further code can be issued.</div>
-      <div class="field required"><label for="rec-reason">Reason</label>
-        <textarea id="rec-reason" maxlength="500" required aria-describedby="rec-reason-help rec-error"></textarea>
-        <span class="help" id="rec-reason-help">Recorded in the audit log, e.g. "accidental Alt+Tab, confirmed by invigilator".</span></div>
-      <p class="field-error" id="rec-error" role="alert" hidden></p>
-      <div class="modal-actions"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="rec-issue">Issue code</button></div>
+  <dialog class="dialog wide" id="recovery-dialog" aria-labelledby="rec-title">
+    <div id="rec-form-view">
+      <div class="dialog-head"><div><div class="eyebrow">Recovery code</div><h2 id="rec-title">Issue a recovery code</h2></div><button class="icon-button" type="button" data-close aria-label="Close">{% icon "x" %}</button></div>
+      <div class="dialog-body">
+        <p id="rec-who" class="small"></p>
+        <div><h3 class="t-label">Violations recorded</h3>
+          <div class="viol-table"><table class="table dense"><thead><tr><th>Time</th><th>Event</th><th>Result</th></tr></thead><tbody id="rec-viols"></tbody></table></div></div>
+        <div class="notice warning">{% icon "alert" %}<span>The code reopens this student's exam once: a locked exam is unlocked; an auto-submitted one resumes with the time it had left. The student is then on final warning: the next violation submits the exam for good, and no further code can be issued.</span></div>
+        <div class="field required"><label for="rec-reason">Reason</label>
+          <textarea id="rec-reason" maxlength="500" required aria-describedby="rec-reason-help rec-error"></textarea>
+          <span class="help" id="rec-reason-help">Recorded in the audit log, e.g. "accidental Alt+Tab, confirmed by invigilator".</span>
+          <p class="field-error" id="rec-error" role="alert" hidden></p></div>
+      </div>
+      <div class="dialog-actions"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="rec-issue">Issue code</button></div>
     </div>
-    <div class="modal-body" id="rec-code-view" hidden>
-      <div class="eyebrow">Recovery code · shown once</div>
-      <h2>Give this code to <span id="rec-code-who"></span></h2>
-      <div class="code-reveal" id="rec-code" aria-live="polite"></div>
-      <p class="small" id="rec-expiry"></p>
-      <div class="modal-actions"><button class="btn" type="button" id="rec-copy">Copy code</button><button class="btn primary" type="button" data-close>Done</button></div>
+    <div id="rec-code-view" hidden>
+      <div class="dialog-head"><div><div class="eyebrow">Recovery code · shown once</div><h2>Give this code to <span id="rec-code-who"></span></h2></div></div>
+      <div class="dialog-body"><div class="code-reveal" id="rec-code" aria-live="polite"></div><p class="small muted" id="rec-expiry"></p></div>
+      <div class="dialog-actions"><button class="btn" type="button" id="rec-copy">Copy code</button><button class="btn primary" type="button" data-close>Done</button></div>
     </div>
   </dialog>
 </div>

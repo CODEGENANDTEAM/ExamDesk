@@ -1,25 +1,38 @@
-{% extends "base.html" %}
+{% extends "staff_base.html" %}{% load ui %}
 {% block title %}{{ student.roll_no }} · {{ exam.title }}{% endblock %}
 {% block content %}
-<div class="page-head"><div><div class="eyebrow">{{ exam.title }}</div><h1>{{ student.roll_no }} · {{ student.name }}</h1></div><a class="btn" href="{% url 'exam_monitor' exam.pk %}">Back to monitor</a></div>
+<div class="page-header">
+  <div class="titles">
+    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{% url 'exam_detail' exam.pk %}">{{ exam.title }}</a><span class="sep">/</span><a href="{% url 'exam_results' exam.pk %}">Results</a><span class="sep">/</span><span>{{ student.roll_no }}</span></nav>
+    <h1>{{ student.name }}</h1>
+    <span class="muted"><span class="mono">{{ student.roll_no }}</span> · {{ student.class_group.name|default:"No class" }}</span>
+  </div>
+  <div class="actions"><a class="btn" href="{% url 'exam_monitor' exam.pk %}">{% icon "monitor" %}Live monitor</a></div>
+</div>
 {% if attempt %}
-<div class="figures">
-  <div class="figure"><div class="value">{{ attempt.get_status_display }}</div><div class="label">status</div></div>
-  <div class="figure"><div class="value">{% if attempt.score is not None %}{{ attempt.score }}/{{ attempt.total }}{% else %}–{% endif %}</div><div class="label">score</div></div>
-  <div class="figure"><div class="value">{{ attempt.violation_count }}</div><div class="label">counted violations</div></div>
-  <div class="figure"><div class="value">{{ attempt.pc_host|default:"–" }}</div><div class="label">PC (AxonDesk)</div></div>
+<dl class="facts">
+  <div><dt>Status</dt><dd>{% with s=attempt.status %}{% include "exams/_row_status.html" %}{% endwith %}</dd></div>
+  <div><dt>Marks</dt><dd class="figure">{% if attempt.marks is not None %}{{ attempt.marks }} / {{ attempt.total_marks }}{% else %}–{% endif %}</dd></div>
+  <div><dt>Answered · marked for review</dt><dd class="figure">{{ answered }} · {{ marked }}</dd></div>
+  <div><dt>Counted violations</dt><dd class="figure">{{ attempt.violation_count }}</dd></div>
+  <div><dt>Lab PC (AxonDesk)</dt><dd>{{ attempt.pc_host|default:"not verified" }}{% if attempt.device_verified %} <span class="status ok">Verified</span>{% endif %}</dd></div>
+  <div><dt>Submitted</dt><dd>{% if attempt.submitted_at %}{{ attempt.submitted_at|date:"d M Y, H:i:s" }}<span class="small muted d-block">{{ attempt.get_submit_reason_display }}</span>{% else %}–{% endif %}</dd></div>
+  {% if receipt %}<div><dt>Submission receipt</dt><dd class="mono">{{ receipt }}</dd></div>{% endif %}
+</dl>
+<div class="grid-2 section-sm">
+  <section class="panel"><div class="panel-head"><h2>Violations</h2><span class="meta">{{ violations|length }} recorded</span></div>
+    <div class="table-wrap"><table class="table dense"><thead><tr><th>Time</th><th>Event</th><th>Result</th></tr></thead><tbody>
+    {% for v in violations %}<tr><td class="mono nowrap">{{ v.created_at|date:"H:i:s" }}</td><td>{{ v.get_kind_display }}{% if v.detail %}<span class="sub">{{ v.detail }}</span>{% endif %}</td><td>{% if v.counted %}<span class="status {% if v.action == 'submitted' %}danger{% elif v.action == 'locked' %}warn{% else %}plain{% endif %}">{{ v.get_action_display }}</span>{% else %}<span class="muted small">{{ v.get_action_display }}</span>{% endif %}</td></tr>{% empty %}<tr><td colspan="3"><div class="empty compact"><strong>No violations</strong></div></td></tr>{% endfor %}</tbody></table></div></section>
+  <section class="panel"><div class="panel-head"><h2>Attendance</h2></div>
+    <div class="table-wrap"><table class="table dense"><thead><tr><th>Time</th><th>Event</th><th>IP</th><th>PC</th></tr></thead><tbody>
+    {% for a in attendance %}<tr><td class="mono nowrap">{{ a.created_at|date:"d M H:i:s" }}</td><td>{{ a.get_kind_display }}</td><td class="mono">{{ a.ip|default:"" }}</td><td>{{ a.pc_host|default:"not verified" }}</td></tr>{% empty %}<tr><td colspan="4"><div class="empty compact"><strong>No sign-ins</strong></div></td></tr>{% endfor %}</tbody></table></div></section>
 </div>
-<div class="section grid-2">
-  <div><h2>Violations</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Event</th><th>Result</th></tr></thead><tbody>
-    {% for v in violations %}<tr><td class="mono">{{ v.created_at|date:"H:i:s" }}</td><td>{{ v.get_kind_display }}{% if v.detail %}<div class="small muted">{{ v.detail }}</div>{% endif %}</td><td>{{ v.get_action_display }}</td></tr>{% empty %}<tr><td colspan="3" class="empty">None.</td></tr>{% endfor %}</tbody></table></div></div>
-  <div><h2>Attendance</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Event</th><th>IP</th><th>PC</th></tr></thead><tbody>
-    {% for a in attendance %}<tr><td class="mono">{{ a.created_at|date:"d M H:i:s" }}</td><td>{{ a.get_kind_display }}</td><td class="mono">{{ a.ip|default:"" }}</td><td>{{ a.pc_host|default:"not verified" }}</td></tr>{% endfor %}</tbody></table></div></div>
-</div>
-<div class="section"><h2>Answers</h2>
-  {% for item in items %}<div class="review-item"><div class="small muted">Q{{ item.position }}</div><div class="qtext">{{ item.question.text }}</div>
-    <div class="small">{% if item.selected %}Answered: {{ item.selected.text }} {% if item.selected.is_correct %}<span class="pill submitted">correct</span>{% else %}<span class="pill absent">wrong</span>{% endif %}{% else %}<span class="muted">Not answered</span>{% endif %}</div></div>{% endfor %}
-</div>
-{% else %}<p class="muted">The student has not signed in to this exam.</p>{% endif %}
-<div class="section"><h2>Sign-in attempts</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Result</th><th>IP</th></tr></thead><tbody>
-  {% for s in signins %}<tr><td class="mono">{{ s.created_at|date:"d M H:i:s" }}</td><td>{% if s.accepted %}accepted ({{ s.reason }}){% else %}refused: {{ s.reason }}{% endif %}</td><td class="mono">{{ s.ip|default:"" }}</td></tr>{% empty %}<tr><td colspan="3" class="empty">None.</td></tr>{% endfor %}</tbody></table></div></div>
+<section class="panel section-sm"><div class="panel-head"><h2>Answers</h2><span class="meta">visible to staff only</span></div>
+  {% for item in items %}<div class="question-card"><div class="head"><span class="eyebrow">Question {{ item.position }}{% if item.marked_for_review %} · marked for review{% endif %}</span>{% if item.selected %}{% if item.selected.is_correct %}<span class="status ok">Correct</span>{% else %}<span class="status danger">Incorrect</span>{% endif %}{% else %}<span class="status muted">Not answered</span>{% endif %}</div>
+    <div class="q">{{ item.question.text }}</div>{% if item.selected %}<div class="small"><span class="muted">Answer:</span> {{ item.selected.text }}</div>{% endif %}</div>{% endfor %}
+</section>
+{% else %}<div class="empty">{% icon "user" %}<strong>Not signed in</strong><p>The student has not signed in to this examination.</p></div>{% endif %}
+<section class="panel section-sm"><div class="panel-head"><h2>Sign-in attempts</h2></div>
+  <div class="table-wrap"><table class="table dense"><thead><tr><th>Time</th><th>Result</th><th>IP</th></tr></thead><tbody>
+  {% for s in signins %}<tr><td class="mono nowrap">{{ s.created_at|date:"d M H:i:s" }}</td><td>{% if s.accepted %}<span class="status ok">Accepted</span> <span class="small muted">{{ s.reason }}</span>{% else %}<span class="status danger">Refused</span> <span class="small muted">{{ s.reason }}</span>{% endif %}</td><td class="mono">{{ s.ip|default:"" }}</td></tr>{% empty %}<tr><td colspan="3"><div class="empty compact"><strong>None</strong></div></td></tr>{% endfor %}</tbody></table></div></section>
 {% endblock %}

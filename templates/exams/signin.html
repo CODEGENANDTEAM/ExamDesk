@@ -1,37 +1,32 @@
-{% extends "base.html" %}{% load static %}
-{% block title %}Start exam{% endblock %}
+{% extends "public_base.html" %}{% load static ui %}
+{% block title %}Start examination{% endblock %}
+{% block main_class %}student-main narrow{% endblock %}
 {% block content %}
-<div class="auth">
-  <div class="eyebrow">Students</div>
-  <h1>Start your exam</h1>
-  <noscript><div class="notice error">This exam needs JavaScript. Use the lab browser.</div></noscript>
-  <form id="signin" class="form card" data-api="{% url 'exam_api_signin' %}" data-attest-api="{% url 'exam_api_signin_attest' %}" data-agent="{{ agent_url }}" autocomplete="off" novalidate>
-    <div class="field required">
-      <label for="code">Exam code</label>
-      <input id="code" name="code" type="text" class="code-input" maxlength="6" required autofocus
-             autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" inputmode="text" enterkeyhint="next"
-             aria-describedby="code-help code-error">
-      <span class="help" id="code-help">6 characters, shown on the projector.</span>
-      <p class="field-error" id="code-error" hidden></p>
-    </div>
-    <div class="field required">
-      <label for="roll_no">Roll number</label>
-      <input id="roll_no" name="roll_no" type="text" maxlength="40" required
-             autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" inputmode="text" enterkeyhint="next"
-             aria-describedby="roll_no-error">
-      <p class="field-error" id="roll_no-error" hidden></p>
-    </div>
-    <div class="field">
-      <label for="student_id">Student ID</label>
-      <input id="student_id" name="student_id" type="text" maxlength="60"
-             autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" inputmode="text" enterkeyhint="go"
-             aria-describedby="student_id-help">
-      <span class="help" id="student_id-help">Only if your college gave you one.</span>
-    </div>
-    <div id="signin-msg" class="notice" role="status" aria-live="polite" hidden></div>
-    <button class="btn primary big block" type="submit" id="signin-btn">Sign in and start</button>
-  </form>
-  <p class="small muted section">Signing in marks your attendance. The exam opens in full screen; leaving full screen, switching windows or copying is recorded and locks your exam.</p>
-</div>
+<div class="auth-head"><span class="eyebrow">Students</span><h1>Start your examination</h1><p class="t-subtitle">Use the exam code shown on the projector, your roll number and your student ID.</p></div>
+<noscript><div class="notice error mb">This examination needs JavaScript. Use the lab browser.</div></noscript>
+<form id="signin" class="auth-card" data-api="{% url 'exam_api_signin' %}" data-attest-api="{% url 'exam_api_signin_attest' %}" data-agent="{{ agent_url }}" autocomplete="off" novalidate>
+  <div class="field required">
+    <label for="code">Exam code</label>
+    <input id="code" name="code" type="text" class="code-input" maxlength="6" required autofocus autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" inputmode="text" enterkeyhint="next" aria-describedby="code-help code-error">
+    <span class="help" id="code-help">6 characters, shown on the projector.</span>
+    <p class="field-error" id="code-error" hidden></p>
+  </div>
+  <div class="field required">
+    <label for="roll_no">Roll number</label>
+    <input id="roll_no" name="roll_no" type="text" maxlength="40" required autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" inputmode="text" enterkeyhint="next" aria-describedby="roll_no-error">
+    <p class="field-error" id="roll_no-error" hidden></p>
+  </div>
+  <div class="field">
+    <label for="student_id">Student ID</label>
+    <input id="student_id" name="student_id" type="text" maxlength="60" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" inputmode="text" enterkeyhint="go" aria-describedby="student_id-help">
+    <span class="help" id="student_id-help">As issued by your college. Leave empty only if you were not given one.</span>
+  </div>
+  <div id="signin-msg" class="notice" role="status" aria-live="polite" hidden></div>
+  <button class="btn primary lg block" type="submit" id="signin-btn">Sign in</button>
+</form>
+<ul class="check-list section-sm small muted">
+  <li><span>Signing in marks your attendance with the time and this PC.</span></li>
+  <li><span>The examination runs in full screen. Leaving it, switching windows or copying is recorded and locks your examination.</span></li>
+</ul>
 {% endblock %}
 {% block scripts %}<script src="{% static 'js/signin.js' %}"></script>{% endblock %}

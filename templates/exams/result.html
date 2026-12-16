@@ -1,13 +1,19 @@
-{% extends "base.html" %}
+{% extends "public_base.html" %}{% load ui %}
 {% block title %}Result{% endblock %}
+{% block bar_right %}{% with student=attempt.student %}{% include "exams/_student_bar.html" %}{% endwith %}{% endblock %}
 {% block content %}
-<div class="page-head"><div><div class="eyebrow">{{ attempt.student.roll_no }} · {{ attempt.student.name }}</div><h1>{{ attempt.exam.title }}</h1></div>
-  <form method="post" action="{% url 'exam_signout' %}">{% csrf_token %}<button class="btn" type="submit">Sign out</button></form></div>
-{% if again %}<div class="notice info section-tight" role="status"><strong>You have already submitted this exam</strong> on {{ attempt.submitted_at|date:"d M Y, h:i A" }} IST. {{ attempt.submitted_how }}</div>{% endif %}
-<div class="figures"><div class="figure"><div class="value">{{ attempt.score }} / {{ attempt.total }}</div><div class="label">score</div></div>
-  <div class="figure"><div class="value">{{ attempt.get_submit_reason_display }}</div><div class="label">submitted {{ attempt.submitted_at|date:"d M H:i" }}</div></div></div>
-<div class="section">{% for item in items %}
-  <div class="review-item"><div class="small muted">Q{{ item.position }} · {% if item.is_correct %}correct{% else %}incorrect{% endif %}</div><div class="qtext">{{ item.text }}</div>
-    <ol type="A">{% for o in item.options %}<li class="{% if o.correct %}correct{% elif o.chosen %}wrong{% endif %}">{{ o.text }}{% if o.chosen %} (your answer){% endif %}</li>{% endfor %}</ol></div>
-{% endfor %}</div>
+<div class="page-header"><div class="titles"><nav class="breadcrumb" aria-label="Breadcrumb"><a href="{% url 'exam_home' %}">My examinations</a><span class="sep">/</span><span>Result</span></nav><h1>{{ attempt.exam.title }}</h1><span class="muted">{{ attempt.student.roll_no }} · {{ attempt.student.name }}</span></div></div>
+{% if again %}<div class="notice info mb" role="status">{% icon "check" %}<span><strong>You have already submitted this exam</strong> on {{ attempt.submitted_at|date:"d M Y, h:i A" }} IST. {{ attempt.submitted_how }}</span></div>{% endif %}
+<dl class="facts mb">
+  <div><dt>Marks</dt><dd class="figure">{{ attempt.marks }} / {{ attempt.total_marks }}</dd></div>
+  <div><dt>Correct answers</dt><dd class="figure">{{ attempt.score }} / {{ attempt.total }}</dd></div>
+  <div><dt>Submitted</dt><dd>{{ attempt.submitted_at|date:"d M Y, h:i A" }}<span class="small muted d-block">{{ attempt.get_submit_reason_display }}</span></dd></div>
+</dl>
+<section class="panel"><div class="panel-head"><h2>Your answers</h2></div>
+{% for item in items %}
+  <article class="question-card"><div class="head"><span class="eyebrow">Question {{ item.position }}</span>{% if item.is_correct %}<span class="status ok">Correct</span>{% else %}<span class="status danger">Incorrect</span>{% endif %}</div>
+    <div class="q">{{ item.text }}</div>
+    <ol class="option-list">{% for o in item.options %}<li class="{% if o.correct %}correct{% elif o.chosen %}wrong{% endif %}"><span>{{ o.text }}</span>{% if o.chosen %}<span class="status plain {% if o.correct %}ok{% else %}danger{% endif %}">Your answer</span>{% elif o.correct %}<span class="status plain ok">Correct answer</span>{% endif %}</li>{% endfor %}</ol></article>
+{% endfor %}
+</section>
 {% endblock %}

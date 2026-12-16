@@ -1,120 +1,160 @@
-{% extends "base.html" %}{% load static %}
+{% extends "base.html" %}{% load static ui %}
 {% block title %}{{ exam.title }}{% endblock %}
-{% block body_class %}exam{% endblock %}
-{% block shell %}
-<div class="exam-shell" id="exam"
+{% block html_attrs %} data-theme-lock="light"{% endblock %}
+{% block body_class %}exam-body{% endblock %}
+{% block body %}
+<div class="exam-app" id="exam"
      data-roll="{{ student.roll_no }}" data-name="{{ student.name }}"
      data-agent="{{ agent_url }}" data-attest-interval="{{ attest_interval }}">
-  <header class="exam-top">
+  <header class="exam-header">
     <span class="brand" aria-hidden="true"></span>
-    <div class="title">{{ exam.title }}</div>
-    <div class="save-state" id="save-state" role="status" aria-live="polite">All answers saved</div>
-    <div class="timer" id="timer" title="Time left" role="timer" aria-label="Time left">--:--</div>
-    <button class="btn primary" id="submit-btn" type="button">Submit exam</button>
+    <div class="exam-title"><strong>{{ exam.title }}</strong><span>{{ exam.subject|default:"" }}{% if exam.subject %} · {% endif %}{{ attempt.total }} questions · {{ attempt.total_marks }} marks</span></div>
+    <div class="right">
+      <div class="trust" aria-label="Session security">
+        <div class="trust-item"><span class="k">Student</span><span class="v">{% icon "check" %}<span class="mono">{{ student.roll_no }}</span></span></div>
+        <div class="trust-item pc"><span class="k">Lab PC</span><span class="v" id="trust-pc">{% icon "pc" %}<span>checking</span></span></div>
+        <div class="trust-item session"><span class="k">Session</span><span class="v" id="trust-session">{% icon "lock" %}<span>Active</span></span></div>
+      </div>
+      <span class="save-state" id="save-state" role="status" aria-live="polite">All answers saved</span>
+      <div class="timer" id="timer" role="timer" aria-label="Time left"><span class="k">Time left</span><span class="v" id="timer-value">--:--</span></div>
+      <button class="btn primary" id="submit-btn" type="button">Submit</button>
+    </div>
     <div class="final-banner" id="final-banner" role="alert" hidden>Final warning: any violation submits your exam</div>
   </header>
-  <div class="exam-body">
-    <aside class="navigator">
-      <div class="eyebrow">Questions</div>
-      <div class="grid" id="nav"></div>
-      <div class="legend"><span>Shaded: answered</span><span id="answered-count"></span></div>
-      <div class="legend"><span>{{ student.roll_no }}</span><span>{{ student.name }}</span></div>
-    </aside>
-    <section class="qpane" id="qpane">
-      <div class="watermark" id="watermark"></div>
-      <div class="qhead"><span class="qnum" id="qnum"></span><span class="muted small">1 mark</span></div>
-      <canvas class="qcanvas" id="qtext" aria-label="Question"></canvas>
-      <div class="options" id="options"></div>
-      <div class="qfoot">
-        <button class="btn" id="prev-btn" type="button">Previous</button>
-        <button class="btn" id="clear-btn" type="button">Clear answer</button>
-        <span class="spacer"></span>
-        <button class="btn primary" id="next-btn" type="button">Next</button>
+  <div class="exam-main">
+    <section class="question-pane" id="qpane" aria-label="Question">
+      <div class="question-sheet">
+        <div class="watermark" id="watermark"></div>
+        <div class="q-meta">
+          <div class="q-number"><strong id="qnum">–</strong><span id="qof"></span><span id="qmarks"></span></div>
+          <button class="review-toggle" id="review-btn" type="button" aria-pressed="false">{% icon "flag" %}<span>Mark for review</span></button>
+        </div>
+        <div class="q-text"><canvas class="qcanvas" id="qtext" aria-label="Question text" role="img"></canvas></div>
+        <div class="options" id="options" role="radiogroup" aria-label="Options"></div>
+        <div class="q-foot">
+          <button class="btn" id="prev-btn" type="button">{% icon "chevron-left" %}Previous</button>
+          <button class="btn ghost" id="clear-btn" type="button">Clear answer</button>
+          <span class="hint" aria-hidden="true"><kbd>1</kbd>–<kbd>4</kbd> or <kbd>A</kbd>–<kbd>D</kbd> choose · <kbd>←</kbd> <kbd>→</kbd> move · <kbd>M</kbd> mark</span>
+          <button class="btn primary" id="next-btn" type="button">Next{% icon "chevron-right" %}</button>
+        </div>
       </div>
     </section>
+    <aside class="navigator" aria-label="Question navigator">
+      <div class="navigator-head">
+        <h2>Questions</h2>
+        <div class="progress" aria-hidden="true"><span id="progress-bar"></span></div>
+        <div class="nav-counts"><span><b id="count-answered">0</b>answered</span><span><b id="count-open">0</b>unanswered</span><span><b id="count-marked">0</b>for review</span></div>
+      </div>
+      <div class="q-grid" id="nav"></div>
+      <div class="legend" aria-label="Key"><span><i class="answered"></i>Answered</span><span><i></i>Unanswered</span><span><i class="marked"></i>For review</span><span><i class="current"></i>Current</span></div>
+      <div class="navigator-foot"><div class="identity-strip"><strong>{{ student.name }}</strong><span class="mono">{{ student.roll_no }} · {{ student.class_group.name }}</span></div></div>
+    </aside>
   </div>
 </div>
 
-<div class="overlay calm" id="ov-boot"><p class="count">Connecting…</p></div>
+<div class="overlay" id="ov-boot"><div class="overlay-panel"><p class="count" id="boot-text">Connecting to ExamDesk…</p></div></div>
 
-<div class="overlay calm" id="ov-waiting" hidden aria-labelledby="wait-title">
-  <div class="panel">
-    <div class="eyebrow">Waiting room · {{ student.roll_no }} · {{ student.name }}</div>
+<div class="overlay" id="ov-waiting" hidden aria-labelledby="wait-title">
+  <div class="overlay-panel">
+    <span class="eyebrow">Waiting room · {{ student.roll_no }} · {{ student.name }}</span>
     <h1 id="wait-title">{{ exam.title }}</h1>
     <dl class="facts">
       <div><dt>Class</dt><dd>{{ student.class_group.name }}</dd></div>
       <div><dt>Duration</dt><dd>{{ exam.duration_minutes }} minutes</dd></div>
-      <div><dt>Questions</dt><dd>{{ attempt.total }}</dd></div>
+      <div><dt>Questions</dt><dd>{{ attempt.total }} · {{ attempt.total_marks }} marks</dd></div>
       <div><dt>Starts</dt><dd>{{ attempt.started_at|date:"h:i A" }} IST</dd></div>
     </dl>
-    <div><div class="countdown-label">Exam starts in</div><div class="countdown" id="wait-countdown" role="timer" aria-live="off">--:--</div></div>
-    <ul class="checks-list" id="ready-checks" aria-label="Readiness checks">
-      <li id="chk-conn">Connection: checking</li>
-      <li id="chk-fs">Full screen: checking</li>
-      <li id="chk-mon">Single monitor: checking</li>
-      <li id="chk-pc" hidden>Lab PC: checking</li>
+    <div><div class="countdown-label">Examination starts in</div><div class="countdown" id="wait-countdown" role="timer" aria-live="off">--:--</div></div>
+    <ul class="ready-checks" id="ready-checks" aria-label="Readiness checks">
+      <li><span>Connection</span><span id="chk-conn" class="status muted">Checking</span></li>
+      <li><span>Full screen</span><span id="chk-fs" class="status muted">Checking</span></li>
+      <li><span>Single monitor</span><span id="chk-mon" class="status muted">Checking</span></li>
+      <li id="chk-pc-row" hidden><span>Lab PC</span><span id="chk-pc" class="status muted">Checking</span></li>
     </ul>
-    <div class="notice info">Please wait. Do not switch windows or close this page. One minute before the start you will be asked to read the exam rules and enter full screen.</div>
+    <div class="notice info">{% icon "clock" %}<span>Please wait. Do not switch windows or close this page. One minute before the start you will be asked to read the examination rules and enter full screen.</span></div>
   </div>
 </div>
 
-<div class="overlay warning-screen" id="ov-warning" hidden role="dialog" aria-modal="true" aria-labelledby="warn-title">
-  <div class="panel">
-    <div class="eyebrow">{{ student.roll_no }} · {{ student.name }} · {{ exam.title }}</div>
+<div class="overlay" id="ov-warning" hidden role="dialog" aria-modal="true" aria-labelledby="warn-title">
+  <div class="overlay-panel wide">
+    <span class="eyebrow">{{ student.roll_no }} · {{ student.name }} · {{ exam.title }}</span>
     <h1 id="warn-title"><span data-normal>Before you start: read this</span><span data-final hidden>Final warning</span></h1>
     <p>These actions are detected and recorded:</p>
-    <ul class="warn-list">{% for t in triggers %}<li>{{ t }}</li>{% endfor %}</ul>
+    <ul class="rule-list">{% for t in triggers %}<li>{{ t }}</li>{% endfor %}</ul>
     <ul class="consequences" data-normal>{% for r in rules %}<li>{{ r }}</li>{% endfor %}</ul>
     <ul class="consequences" data-final hidden>{% for r in final_rules %}<li>{{ r }}</li>{% endfor %}</ul>
-    <p class="small muted">Your invigilator sees every event live. Answers save automatically.</p>
+    <p class="help">Your invigilator sees every event live. Answers save automatically.</p>
     <label class="ack-check"><input type="checkbox" id="ack-box"> I have read and understood</label>
-    <button class="btn primary big block" id="ack-btn" type="button" disabled>Enter full screen and continue</button>
+    <button class="btn primary lg block" id="ack-btn" type="button" disabled>Enter full screen and continue</button>
     <p class="count" id="warn-clock" aria-live="polite"></p>
-    <p class="small text-error" id="ack-msg" role="alert"></p>
+    <p class="field-error" id="ack-msg" role="alert"></p>
   </div>
 </div>
 
-<div class="overlay calm" id="ov-ready" hidden aria-labelledby="ready-title">
-  <div class="panel">
-    <div class="eyebrow">{{ student.roll_no }} · {{ student.name }}</div>
+<div class="overlay" id="ov-ready" hidden aria-labelledby="ready-title">
+  <div class="overlay-panel">
+    <span class="eyebrow">{{ student.roll_no }} · {{ student.name }}</span>
     <h1 id="ready-title">You are ready</h1>
-    <div><div class="countdown-label">Exam starts in</div><div class="countdown" id="ready-countdown" role="timer">--:--</div></div>
+    <div><div class="countdown-label">Examination starts in</div><div class="countdown" id="ready-countdown" role="timer">--:--</div></div>
     <p>Stay in full screen. Question 1 opens for everyone at the same moment.</p>
   </div>
 </div>
 
 <div class="overlay" id="ov-start" hidden>
-  <div class="eyebrow">{{ student.roll_no }} · {{ student.name }}</div>
-  <h1>{{ exam.title }}</h1>
-  <p>You have already acknowledged the rules. Return to full screen to continue your exam.</p>
-  <div><button class="btn primary big" id="start-btn" type="button">Enter full screen and continue</button></div>
-  <p class="count" id="start-msg"></p>
+  <div class="overlay-panel">
+    <span class="eyebrow">{{ student.roll_no }} · {{ student.name }}</span>
+    <h1>{{ exam.title }}</h1>
+    <p>You have already acknowledged the rules. Return to full screen to continue your examination.</p>
+    <button class="btn primary lg" id="start-btn" type="button">Enter full screen and continue</button>
+    <p class="field-error" id="start-msg"></p>
+  </div>
 </div>
 <div class="overlay" id="ov-fullscreen" hidden>
-  <h1>Return to full screen</h1>
-  <p>Your exam is hidden until you return to full screen.</p>
-  <div><button class="btn primary big" id="refs-btn" type="button">Return to full screen</button></div>
+  <div class="overlay-panel">
+    <h1>Return to full screen</h1>
+    <p>Your examination is hidden until you return to full screen.</p>
+    <button class="btn primary lg" id="refs-btn" type="button">Return to full screen</button>
+  </div>
 </div>
 <div class="overlay locked" id="ov-locked" hidden role="alertdialog" aria-labelledby="ov-locked-title" aria-describedby="locked-reason">
-  <h1 id="ov-locked-title">Exam locked</h1>
-  <p id="locked-reason">A violation was recorded. Raise your hand; only your invigilator can unlock the exam. Your answers so far are saved.</p>
-  <p class="count" id="locked-count"></p>
-  <form class="recover-form" id="locked-recover" hidden novalidate>
-    <label for="recover-code"><strong>Enter recovery code from your invigilator</strong></label>
-    <input id="recover-code" name="code" type="text" maxlength="12" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false">
-    <button class="btn primary block" type="submit">Use recovery code</button>
-    <p class="small text-error" id="recover-msg" role="alert"></p>
-  </form>
+  <div class="overlay-panel">
+    <span class="status danger">Locked</span>
+    <h1 id="ov-locked-title">Examination locked</h1>
+    <p id="locked-reason">A violation was recorded. Raise your hand; only your invigilator can unlock the examination. Your answers so far are saved.</p>
+    <p class="count" id="locked-count"></p>
+    <form class="stack" id="locked-recover" hidden novalidate>
+      <div class="field"><label for="recover-code">Enter recovery code from your invigilator</label>
+        <input id="recover-code" name="code" type="text" class="code-input" maxlength="12" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"></div>
+      <button class="btn primary block" type="submit">Use recovery code</button>
+      <p class="field-error" id="recover-msg" role="alert"></p>
+    </form>
+  </div>
 </div>
-<div class="overlay done" id="ov-done" hidden role="alertdialog" aria-labelledby="ov-done-title" aria-describedby="done-reason">
-  <h1 id="ov-done-title">Exam submitted</h1>
-  <p id="done-reason">Your answers have been recorded. You may leave the lab when your invigilator says so.</p>
-  <div><a class="btn primary big" href="{% url 'exam_done' %}">Continue</a></div>
+<div class="overlay" id="ov-done" hidden role="alertdialog" aria-labelledby="ov-done-title" aria-describedby="done-reason">
+  <div class="overlay-panel">
+    <span class="status ok">Submitted</span>
+    <h1 id="ov-done-title">Examination submitted</h1>
+    <p id="done-reason">Your answers have been recorded. You may leave the laboratory when your invigilator says so.</p>
+    <a class="btn primary lg" href="{% url 'exam_done' %}">View submission receipt</a>
+  </div>
 </div>
 <div class="overlay" id="ov-error" hidden>
-  <h1>Signed out</h1>
-  <p id="error-text">This browser is no longer signed in to the exam.</p>
-  <div><a class="btn primary big" href="{% url 'exam_signin' %}">Back to sign-in</a></div>
+  <div class="overlay-panel">
+    <h1>Signed out</h1>
+    <p id="error-text">This browser is no longer signed in to the examination.</p>
+    <a class="btn primary lg" href="{% url 'exam_signin' %}">Back to sign-in</a>
+  </div>
 </div>
+
+<dialog class="dialog" id="submit-dialog" aria-labelledby="submit-title">
+  <div class="dialog-head"><div><div class="eyebrow">{{ exam.title }}</div><h2 id="submit-title">Submit your examination?</h2></div></div>
+  <div class="dialog-body">
+    <dl class="submit-summary"><div><dt>Answered</dt><dd id="sum-answered">0</dd></div><div><dt>Unanswered</dt><dd id="sum-open">0</dd></div><div><dt>Marked for review</dt><dd id="sum-marked">0</dd></div></dl>
+    <div id="sum-open-row" hidden><p class="t-label">Unanswered</p><div class="jump-list" id="sum-open-list"></div></div>
+    <div id="sum-marked-row" hidden><p class="t-label">Marked for review</p><div class="jump-list marked" id="sum-marked-list"></div></div>
+    <p class="notice warning">{% icon "alert" %}<span>After submitting you cannot change any answer. Time left: <strong id="sum-time">--:--</strong>.</span></p>
+  </div>
+  <div class="dialog-actions"><button class="btn" type="button" id="submit-cancel">Go back</button><button class="btn primary" type="button" id="submit-confirm">Submit examination</button></div>
+</dialog>
 {% endblock %}
 {% block scripts %}<script src="{% static 'js/exam.js' %}"></script>{% endblock %}

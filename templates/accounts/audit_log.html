@@ -1,56 +1,44 @@
-{% extends "base.html" %}
+{% extends "staff_base.html" %}{% load ui %}
 {% block title %}Audit log · {% if view == "admin" %}Admin activity{% else %}Student activity{% endif %}{% endblock %}
-{% block page_class %}wide{% endblock %}
 {% block content %}
-<div class="page-head"><div><div class="eyebrow">{{ college.name }} · Audit log</div><h1>{% if view == "admin" %}Admin activity{% else %}Student activity{% endif %}</h1></div>
-  <div class="row"><a class="btn" href="?{% if qs %}{{ qs }}&amp;{% endif %}export=csv">Export CSV</a></div></div>
-
+<div class="page-header"><div class="titles"><span class="eyebrow">Security · Audit log</span><h1>{% if view == "admin" %}Admin activity{% else %}Student activity{% endif %}</h1></div>
+  <div class="actions"><a class="btn" href="?{% if qs %}{{ qs }}&amp;{% endif %}export=csv">{% icon "download" %}Export CSV</a></div></div>
 <nav class="tabs" aria-label="Audit log views">
-  <a href="{% url 'audit_log' %}" class="tab{% if view == 'admin' %} on{% endif %}"{% if view == 'admin' %} aria-current="page"{% endif %}>Admin activity</a>
-  <a href="{% url 'audit_students' %}" class="tab{% if view == 'students' %} on{% endif %}"{% if view == 'students' %} aria-current="page"{% endif %}>Student activity</a>
+  <a href="{% url 'audit_log' %}" class="tab"{% if view == 'admin' %} aria-current="page"{% endif %}>Admin activity</a>
+  <a href="{% url 'audit_students' %}" class="tab"{% if view == 'students' %} aria-current="page"{% endif %}>Student activity</a>
 </nav>
-
-<form class="audit-filters" method="get" aria-label="Filter the audit log">
-  <div class="field"><label for="f-exam">Exam</label>
-    <select id="f-exam" name="exam"><option value="">All exams</option>{% for x in exams %}<option value="{{ x.pk }}"{% if f.exam and f.exam.pk == x.pk %} selected{% endif %}>{{ x.title }} ({{ x.starts_at|date:"d M" }})</option>{% endfor %}</select></div>
-  <div class="field"><label for="f-class">Class</label>
-    <select id="f-class" name="class"><option value="">All classes</option>{% for c in classes %}<option value="{{ c.pk }}"{% if f.class and f.class.pk == c.pk %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
-  <div class="field"><label for="f-roll">Student (roll no)</label><input id="f-roll" name="roll" type="text" maxlength="40" value="{{ f.roll }}" autocomplete="off"></div>
-  <div class="field"><label for="f-type">Type</label>
-    <select id="f-type" name="type"><option value="">All types</option>{% for k, label in types %}<option value="{{ k }}"{% if f.type == k %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-  <div class="field"><label for="f-from">From</label><input id="f-from" name="from" type="date" value="{{ f.from|date:'Y-m-d' }}"></div>
-  <div class="field"><label for="f-to">To</label><input id="f-to" name="to" type="date" value="{{ f.to|date:'Y-m-d' }}"></div>
-  <div class="audit-filter-actions"><button class="btn primary" type="submit">Filter</button><a class="btn ghost" href="?">Clear</a></div>
+<form class="toolbar" method="get" aria-label="Filter the audit log">
+  <div class="field"><label for="f-exam">Examination</label><div class="select" data-select data-searchable><select id="f-exam" name="exam"><option value="">All examinations</option>{% for x in exams %}<option value="{{ x.pk }}"{% if f.exam and f.exam.pk == x.pk %} selected{% endif %}>{{ x.title }} ({{ x.starts_at|date:"d M" }})</option>{% endfor %}</select></div></div>
+  <div class="field"><label for="f-class">Class</label><div class="select" data-select data-searchable><select id="f-class" name="class"><option value="">All classes</option>{% for c in classes %}<option value="{{ c.pk }}"{% if f.class and f.class.pk == c.pk %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div></div>
+  <div class="field"><label for="f-roll">Roll number</label><input id="f-roll" name="roll" type="search" maxlength="40" value="{{ f.roll }}" autocomplete="off" placeholder="Any"></div>
+  <div class="field"><label for="f-type">Type</label><div class="select" data-select data-searchable><select id="f-type" name="type"><option value="">All types</option>{% for k, label in types %}<option value="{{ k }}"{% if f.type == k %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div></div>
+  <div class="field"><label for="f-from">From</label><div class="datefield" data-datefield="date"><input id="f-from" name="from" type="date" value="{{ f.from|date:'Y-m-d' }}"></div></div>
+  <div class="field"><label for="f-to">To</label><div class="datefield" data-datefield="date"><input id="f-to" name="to" type="date" value="{{ f.to|date:'Y-m-d' }}"></div></div>
+  <button class="btn primary" type="submit">{% icon "filter" %}Filter</button><a class="btn ghost" href="?">Clear</a>
 </form>
-
-<ul class="ev-legend" aria-label="Colour key">{% for tone, icon, name in tones %}<li><span class="ev-pill ev-{{ tone }}"><span class="ev-icon" aria-hidden="true">{{ icon }}</span>{{ name }}</span></li>{% endfor %}</ul>
-
-<p class="small muted">{{ page.paginator.count }} entr{{ page.paginator.count|pluralize:"y,ies" }}, newest first. Times are IST.</p>
-<div class="table-wrap"><table class="audit">
+<div class="spread mb"><ul class="cluster" aria-label="Colour key">{% for tone, icon_char, name in tones %}<li><span class="status {% if tone == 'danger' %}danger{% elif tone == 'success' %}ok{% elif tone == 'accent' %}warn{% elif tone == 'info' %}info{% else %}muted{% endif %}">{{ name }}</span></li>{% endfor %}</ul>
+  <span class="small muted">{{ page.paginator.count }} entr{{ page.paginator.count|pluralize:"y,ies" }}, newest first. Times are IST.</span></div>
+<div class="table-wrap"><table class="table dense audit responsive">
 {% if view == "admin" %}
   <thead><tr><th>When</th><th>Event</th><th>Who</th><th>Target</th><th>Detail</th><th>IP</th></tr></thead>
   <tbody>
   {% for r in rows %}
-    <tr class="ev-row ev-{{ r.tone }}" data-tone="{{ r.tone }}"><td class="mono">{{ r.e.created_at|date:"d M Y H:i:s" }}</td>
-      <td><span class="ev-pill ev-{{ r.tone }}"><span class="ev-icon" aria-hidden="true">{{ r.icon }}</span>{{ r.label }}</span><div class="small muted mono">{{ r.e.action }}</div></td>
-      <td>{{ r.e.actor.username|default:"-" }}</td><td>{{ r.e.target }}</td><td class="small audit-detail">{{ r.detail }}</td><td class="mono">{{ r.e.ip|default:"" }}</td></tr>
-  {% empty %}<tr><td colspan="6" class="empty">Nothing matches.</td></tr>{% endfor %}
+    <tr class="ev-row ev-{{ r.tone }}" data-tone="{{ r.tone }}"><td data-label="When" class="mono nowrap">{{ r.e.created_at|date:"d M Y H:i:s" }}</td>
+      <td data-label="Event"><span class="status {% if r.tone == 'danger' %}danger{% elif r.tone == 'success' %}ok{% elif r.tone == 'accent' %}warn{% elif r.tone == 'info' %}info{% else %}muted{% endif %}">{{ r.label }}</span><span class="note">{{ r.e.action }}</span></td>
+      <td data-label="Who">{{ r.e.actor.username|default:"–" }}</td><td data-label="Target">{{ r.e.target }}</td><td data-label="Detail" class="small wrap-anywhere">{{ r.detail }}</td><td data-label="IP" class="mono">{{ r.e.ip|default:"" }}</td></tr>
+  {% empty %}<tr><td colspan="6"><div class="empty compact">{% icon "audit" %}<strong>Nothing matches</strong></div></td></tr>{% endfor %}
   </tbody>
 {% else %}
-  <thead><tr><th>When</th><th>Event</th><th>Student</th><th>Exam</th><th>Detail</th><th>By</th><th>IP</th></tr></thead>
+  <thead><tr><th>When</th><th>Event</th><th>Student</th><th>Examination</th><th>Detail</th><th>By</th><th>IP</th></tr></thead>
   <tbody>
   {% for r in rows %}
-    <tr class="ev-row ev-{{ r.tone }}" data-tone="{{ r.tone }}"><td class="mono">{{ r.e.created_at|date:"d M Y H:i:s" }}</td>
-      <td><span class="ev-pill ev-{{ r.tone }}"><span class="ev-icon" aria-hidden="true">{{ r.icon }}</span>{{ r.label }}</span></td>
-      <td><span class="mono">{{ r.e.student.roll_no }}</span> {{ r.e.student.name }}<div class="small muted">{{ r.e.student.class_group.name }}</div></td>
-      <td>{{ r.e.exam.title }}</td><td class="small audit-detail">{{ r.e.detail }}</td><td>{{ r.e.actor.username|default:"" }}</td><td class="mono">{{ r.e.ip|default:"" }}</td></tr>
-  {% empty %}<tr><td colspan="7" class="empty">Nothing matches.</td></tr>{% endfor %}
+    <tr class="ev-row ev-{{ r.tone }}" data-tone="{{ r.tone }}"><td data-label="When" class="mono nowrap">{{ r.e.created_at|date:"d M Y H:i:s" }}</td>
+      <td data-label="Event"><span class="status {% if r.tone == 'danger' %}danger{% elif r.tone == 'success' %}ok{% elif r.tone == 'accent' %}warn{% elif r.tone == 'info' %}info{% else %}muted{% endif %}">{{ r.label }}</span></td>
+      <td data-label="Student"><span class="mono">{{ r.e.student.roll_no }}</span> {{ r.e.student.name }}<span class="sub">{{ r.e.student.class_group.name }}</span></td>
+      <td data-label="Examination">{{ r.e.exam.title }}</td><td data-label="Detail" class="small wrap-anywhere">{{ r.e.detail }}</td><td data-label="By">{{ r.e.actor.username|default:"" }}</td><td data-label="IP" class="mono">{{ r.e.ip|default:"" }}</td></tr>
+  {% empty %}<tr><td colspan="7"><div class="empty compact">{% icon "audit" %}<strong>Nothing matches</strong></div></td></tr>{% endfor %}
   </tbody>
 {% endif %}
 </table></div>
-{% if page.has_other_pages %}<div class="row section small">
-  {% if page.has_previous %}<a class="btn small" href="?{% if qs %}{{ qs }}&amp;{% endif %}page={{ page.previous_page_number }}">Previous</a>{% endif %}
-  <span class="muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
-  {% if page.has_next %}<a class="btn small" href="?{% if qs %}{{ qs }}&amp;{% endif %}page={{ page.next_page_number }}">Next</a>{% endif %}
-</div>{% endif %}
+{% include "_pager.html" %}
 {% endblock %}

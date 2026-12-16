@@ -1,0 +1,1 @@
+<span class="who"><span><strong>{{ student.name }}</strong> · <span class="mono">{{ student.roll_no }}</span></span><form method="post" action="{% url 'exam_signout' %}" class="inline-form">{% csrf_token %}<button class="btn sm ghost" type="submit">Sign out</button></form></span>

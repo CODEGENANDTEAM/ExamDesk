@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% block title %}{{ exam.title }} code{% endblock %}
-{% block shell %}
+{% block title %}{{ exam.title }} · code{% endblock %}
+{% block html_attrs %} data-theme-lock="light"{% endblock %}
+{% block body %}
 <main class="projector" data-fullscreen title="Click for full screen">
-  <div class="eyebrow">ExamDesk · exam code</div>
-  <div class="title">{{ exam.title }}</div>
-  <div class="code">{{ exam.code }}</div>
-  <div class="url">Open <strong>{{ request.get_host }}/exam/</strong> and sign in with your roll number and this code.</div>
-  <div class="muted">Window {{ exam.starts_at|date:"H:i" }} – {{ exam.ends_at|date:"H:i" }} IST · {{ exam.duration_minutes }} minutes</div>
+  <span class="brand">ExamDesk</span>
+  <div class="exam-name">{{ exam.title }}</div>
+  <div class="code" aria-label="Exam code">{{ exam.code }}</div>
+  <p class="instr">Open <strong>{{ request.get_host }}/exam/</strong> and sign in with your roll number, student ID and this code.</p>
+  <p class="muted">Window {{ exam.starts_at|date:"H:i" }} – {{ exam.ends_at|date:"H:i" }} IST · {{ exam.duration_minutes }} minutes · waiting room opens 5 minutes before</p>
 </main>
 {% endblock %}

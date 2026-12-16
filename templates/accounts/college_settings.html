@@ -1,16 +1,23 @@
-{% extends "base.html" %}
+{% extends "staff_base.html" %}{% load ui %}
 {% block title %}College settings{% endblock %}
 {% block content %}
-<div class="page-head"><div><div class="eyebrow">{{ college.name }}</div><h1>College settings</h1></div></div>
-<div class="grid-2">
-  <form method="post" class="form">{% csrf_token %}
-    {% include "_form.html" %}
-    <div class="form-actions"><button class="btn primary" type="submit">Save settings</button></div>
-  </form>
-  <div class="stack small">
-    <div class="notice"><strong>Allowed networks.</strong> When set, exam sign-in and every exam request must come from these ranges (the address Caddy sees). Leave empty to allow any network.</div>
-    <div class="notice"><strong>Trusted AxonDesk tenants.</strong> When set, a student can only sign in on a lab PC whose AxonDesk agent proves it belongs to one of these tenants, and the PC is re-checked every 60 seconds.</div>
-    <div class="notice warning"><strong>Violation policy.</strong> Only a college admin can change this. The default locks the exam on the first violation and submits it on the second. The alternative locks on the first and second and submits on the third. A final submit cannot be undone.</div>
-  </div>
-</div>
+<div class="page-header"><div class="titles"><span class="eyebrow">{{ college.name }}</span><h1>College settings</h1><p class="t-subtitle">Security settings for every examination of the college. Each change is recorded in the audit log.</p></div></div>
+<form method="post" class="form wide" novalidate>{% csrf_token %}
+  {% if form.non_field_errors %}<div class="notice error" role="alert">{% icon "alert" %}<div class="body">{% for e in form.non_field_errors %}<span>{{ e }}</span>{% endfor %}</div></div>{% endif %}
+  <section class="form-section" id="network"><h2>Network</h2>
+    {% with field=form.allowed_networks %}{% include "_field.html" %}{% endwith %}
+    <p class="help">When set, examination sign-in and every examination request must come from these ranges (the address the server sees). Leave empty to allow any network.</p></section>
+  <section class="form-section" id="security"><h2>Lab computers</h2>
+    {% with field=form.axondesk_tenant_ids %}{% include "_field.html" %}{% endwith %}
+    <p class="help">When set, a student can only sign in on a lab PC whose AxonDesk agent proves it belongs to one of these tenants; the PC is re-checked every 60 seconds.</p>
+    {% with field=form.require_authorised_pcs %}{% include "_field.html" %}{% endwith %}
+    <p class="help">Manage the list under <a href="{% url 'lab_pc_list' %}">Lab computers</a>. An invigilator's "Allow unverified device" still admits one student and is audit-logged.</p></section>
+  <section class="form-section" id="policy"><h2>Violation policy</h2>
+    {% with field=form.violation_policy %}{% include "_field.html" %}{% endwith %}
+    <div class="notice warning">{% icon "alert" %}<span>Only a college admin can change this. A final submit cannot be undone, except once by a recovery code when it was an automatic submit for violations.</span></div></section>
+  <section class="form-section" id="permissions"><h2>Examination permissions</h2>
+    {% with field=form.enforce_exam_permissions %}{% include "_field.html" %}{% endwith %}
+    <p class="help">Grants are managed under <a href="{% url 'permission_list' %}">Exam permissions</a>.</p></section>
+  <div class="form-actions"><button class="btn primary" type="submit">Save settings</button></div>
+</form>
 {% endblock %}

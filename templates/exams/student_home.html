@@ -1,0 +1,62 @@
+{% extends "public_base.html" %}{% load static ui %}
+{% block title %}My examinations{% endblock %}
+{% block bar_right %}{% include "exams/_student_bar.html" %}{% endblock %}
+{% block content %}
+<div class="welcome"><span class="eyebrow">{{ exam.college.name }} · {{ student.class_group.name|default:"" }}</span><h1>Hello, {{ student.name }}</h1></div>
+<section class="exam-hero" aria-labelledby="exam-h" id="exam-card" data-state="{{ card.state }}" data-starts-in="{{ starts_in }}" data-warning-in="{{ warning_in }}" data-write="{% url 'exam_write' %}" data-has-seat="{% if has_seat %}1{% endif %}">
+  <div>
+    <div class="cluster">{% if card.state == "completed" %}<span class="status ok">Completed</span>{% elif card.state == "locked" %}<span class="status danger">Locked</span>{% elif card.state == "available" %}<span class="status info live">{{ card.label }}</span>{% else %}<span class="status warn">{{ card.label }}</span>{% endif %}<span class="muted small">{{ exam.subject|default:"" }}</span></div>
+    <h1 id="exam-h">{{ exam.title }}</h1>
+    <p class="muted">{{ attempt.started_at|date:"D d M Y, h:i A" }} IST · {{ exam.duration_minutes }} minutes · {{ attempt.total }} questions · {{ attempt.total_marks }} marks</p>
+  </div>
+  <div class="countdown-block">
+    {% if card.state == "upcoming" %}<span class="countdown-label">Starts in</span><span class="countdown" data-countdown role="timer" aria-live="off">--:--</span>
+      {% if has_seat %}<a class="btn primary lg" href="{% url 'exam_write' %}">Enter the waiting room{% icon "arrow-right" %}</a>{% endif %}
+    {% elif card.state == "available" and has_seat %}<a class="btn primary lg" href="{% url 'exam_write' %}">{% if attempt.acknowledged %}Resume examination{% else %}Continue to the examination{% endif %}{% icon "arrow-right" %}</a>
+    {% elif card.state == "locked" %}<a class="btn primary lg" href="{% if has_seat %}{% url 'exam_write' %}{% else %}{% url 'exam_locked' %}{% endif %}">Open the locked examination</a>
+    {% elif card.state == "completed" %}{% if results_visible %}<a class="btn primary lg" href="{% url 'exam_result' %}">See your result</a>{% else %}<a class="btn lg" href="{% url 'exam_done' %}">View submission receipt</a>{% endif %}{% endif %}
+  </div>
+</section>
+{% if card.state == "upcoming" %}<p class="notice info section-sm" role="status">{% icon "clock" %}<span>The waiting room is open. One minute before the start you will read the examination rules and enter full screen; this page takes you there automatically.</span></p>{% endif %}
+
+<div class="grid-main section">
+  <div class="stack">
+    {% if card.state == "completed" %}
+    <section class="receipt" aria-labelledby="rc-h"><h2 id="rc-h" class="t-subheading">Submission receipt</h2>
+      <dl class="kv"><dt>Submitted</dt><dd>{{ attempt.submitted_at|date:"d M Y, h:i:s A" }} IST</dd><dt>How</dt><dd>{{ attempt.submitted_how }}</dd><dt>Answered</dt><dd>{{ answered }} of {{ attempt.total }} questions</dd><dt>Receipt</dt><dd class="receipt-code">{{ receipt }}</dd></dl>
+      <p class="help">Keep this receipt number. Your answers are stored on the server; they are not shown here.</p></section>
+    {% else %}
+    <section class="panel" aria-labelledby="ins-h"><div class="panel-head"><h2 id="ins-h">Instructions</h2></div><div class="panel-body stack">
+      <ol class="rule-list">
+        <li>One question is shown at a time. Choose an answer with the mouse, or press <kbd>1</kbd>–<kbd>4</kbd> or <kbd>A</kbd>–<kbd>D</kbd>; move with <kbd>←</kbd> <kbd>→</kbd>.</li>
+        <li>Answers save automatically. Mark any question for review to come back to it.</li>
+        <li>The timer is the server's. When it reaches zero your examination is submitted automatically.</li>
+        <li>Stay in full screen until you submit. These actions are detected and recorded: {% for t in triggers %}{{ t|lower }}{% if not forloop.last %}; {% endif %}{% endfor %}.</li>
+      </ol>
+      <ul class="consequences">{% for r in rules %}<li>{{ r }}</li>{% endfor %}</ul>
+    </div></section>
+    {% endif %}
+    <section class="panel" aria-labelledby="hist-h"><div class="panel-head"><h2 id="hist-h">Your examination history</h2><span class="meta">{{ exam.college.name }}</span></div>
+      {% if history %}<div class="table-wrap"><table class="table dense responsive">
+        <thead><tr><th>Examination</th><th>Date</th><th>Submitted</th><th class="num">Result</th></tr></thead>
+        <tbody>{% for h in history %}<tr>
+          <td data-label="Examination"><strong>{{ h.a.exam.title }}</strong><span class="sub">{{ h.a.exam.subject|default:"" }}</span></td>
+          <td data-label="Date" class="nowrap">{{ h.a.started_at|date:"d M Y" }}</td>
+          <td data-label="Submitted">{% if h.a.submitted_at %}{{ h.a.submitted_at|date:"d M, h:i A" }}<span class="sub">{{ h.a.get_submit_reason_display }}</span>{% else %}<span class="muted">Not submitted</span>{% endif %}</td>
+          <td data-label="Result" class="num">{% if h.visible %}<a href="{% url 'exam_past_result' h.a.pk %}">{{ h.a.marks }} / {{ h.a.total_marks }}</a>{% else %}<span class="status muted">Not released</span>{% endif %}</td>
+        </tr>{% endfor %}</tbody></table></div>
+      {% else %}<div class="empty compact">{% icon "history" %}<strong>No earlier examinations</strong><p>Your past examinations in this college will appear here.</p></div>{% endif %}
+    </section>
+  </div>
+  <aside class="panel" aria-labelledby="id-h"><div class="panel-head"><h2 id="id-h">Your session</h2></div><div class="panel-body">
+    <ul class="check-list">
+      <li><span>Identity</span><span class="status ok">Verified</span></li>
+      <li><span>Roll number</span><span class="mono">{{ student.roll_no }}</span></li>
+      <li><span>Class</span><span>{{ student.class_group.name|default:"–" }}</span></li>
+      <li><span>Lab PC</span>{% if attempt.device_verified %}<span class="status ok">{{ attempt.pc_host }}</span>{% elif exam.college.requires_attestation %}<span class="status warn">Not verified</span>{% else %}<span class="status muted">Not required</span>{% endif %}</li>
+      <li><span>This browser</span>{% if has_seat %}<span class="status ok">Holds your seat</span>{% else %}<span class="status muted">Viewing only</span>{% endif %}</li>
+    </ul>
+  </div></aside>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/student.js' %}"></script>{% endblock %}

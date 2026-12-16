@@ -1,27 +1,23 @@
-{% extends "base.html" %}
+{% extends "staff_base.html" %}{% load ui %}
 {% block title %}Faculty{% endblock %}
 {% block content %}
-<div class="page-head"><div><div class="eyebrow">{{ college.name }}</div><h1>Faculty and admins</h1></div></div>
-<div class="grid-2">
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead>
-      <tbody>
-      {% for u in staff %}
-        <tr><td class="mono">{{ u.username }}</td><td>{{ u.get_full_name }}</td><td>{{ u.get_role_display }}</td>
-          <td>{% if u.is_active %}<span class="pill submitted">active</span>{% else %}<span class="pill draft">inactive</span>{% endif %}</td>
-          <td class="actions-cell"><div class="row">
-            <a class="btn small" href="{% url 'staff_password' u.pk %}">Password</a>
-            {% if u != user %}<form method="post" action="{% url 'staff_toggle' u.pk %}" class="inline-form">{% csrf_token %}<button class="btn small" type="submit">{% if u.is_active %}Deactivate{% else %}Activate{% endif %}</button></form>{% endif %}
-          </div></td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
+<div class="page-header"><div class="titles"><span class="eyebrow">Administration</span><h1>Faculty and administrators</h1></div>
+  <div class="actions"><a class="btn" href="{% url 'permission_list' %}">{% icon "shield" %}Exam permissions</a></div></div>
+<div class="grid-main">
+  <div>
+    <form class="toolbar" method="get" role="search"><div class="field grow"><label for="fq">Search</label><div class="input-icon">{% icon "search" %}<input id="fq" type="search" name="q" value="{{ q }}" placeholder="Name, username or email" autocomplete="off"></div></div><button class="btn" type="submit">Search</button>{% if q %}<a class="btn ghost" href="?">Clear</a>{% endif %}</form>
+    <div class="table-wrap"><table class="table dense responsive">
+      <thead><tr><th>Name</th><th>Role</th><th class="num">Grants</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>{% for u in staff %}<tr>
+        <td data-label="Name"><strong>{{ u.get_full_name|default:u.username }}</strong><span class="sub mono">{{ u.username }}{% if u.email %} · {{ u.email }}{% endif %}</span></td>
+        <td data-label="Role">{{ u.get_role_display }}</td>
+        <td data-label="Grants" class="num">{% if u.role == "admin" %}<span class="muted">all</span>{% else %}{{ u.n_grants }}{% endif %}</td>
+        <td data-label="Status">{% if u.is_active %}<span class="status ok">Active</span>{% else %}<span class="status muted">Inactive</span>{% endif %}</td>
+        <td class="actions"><div class="cluster"><a class="btn sm" href="{% url 'staff_password' u.pk %}">{% icon "key" %}Password</a>
+          {% if u != user %}<form method="post" action="{% url 'staff_toggle' u.pk %}" class="inline-form"{% if u.is_active %} data-confirm="Deactivate {{ u.username }}? They can no longer sign in." data-confirm-title="Deactivate account" data-confirm-label="Deactivate" data-confirm-danger{% endif %}>{% csrf_token %}<button class="btn sm{% if u.is_active %} ghost{% endif %}" type="submit">{% if u.is_active %}Deactivate{% else %}Activate{% endif %}</button></form>{% endif %}</div></td>
+      </tr>{% empty %}<tr><td colspan="5"><div class="empty compact"><strong>No account matches</strong></div></td></tr>{% endfor %}</tbody>
+    </table></div>
   </div>
-  <form method="post" class="form card">{% csrf_token %}
-    <h2>Add an account</h2>
-    {% include "_form.html" %}
-    <div class="form-actions"><button class="btn primary" type="submit">Create account</button></div>
-  </form>
+  <form method="post" class="panel" novalidate>{% csrf_token %}<div class="panel-head"><h2>Add an account</h2></div><div class="panel-body stack">{% include "_form.html" %}<div class="form-actions"><button class="btn primary" type="submit">Create account</button></div></div></form>
 </div>
 {% endblock %}

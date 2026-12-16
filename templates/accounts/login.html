@@ -1,14 +1,12 @@
-{% extends "base.html" %}
-{% block title %}Sign in{% endblock %}
+{% extends "public_base.html" %}{% load ui %}
+{% block title %}Staff sign-in{% endblock %}
+{% block main_class %}student-main narrow{% endblock %}
 {% block content %}
-<div class="auth">
-  <div class="eyebrow">Faculty and college admins</div>
-  <h1>Sign in</h1>
-  <form method="post" class="form card">{% csrf_token %}
-    {% include "_form.html" %}
-    <input type="hidden" name="next" value="{{ next }}">
-    <button class="btn primary big block" type="submit">Sign in</button>
-  </form>
-  <p class="small muted section">Students do not need a password: <a href="{% url 'exam_signin' %}">start an exam</a>.</p>
-</div>
+<div class="auth-head"><span class="eyebrow">Faculty and college administrators</span><h1>Sign in</h1></div>
+<form method="post" class="auth-card" novalidate>{% csrf_token %}
+  {% include "_form.html" %}
+  <input type="hidden" name="next" value="{{ next }}">
+  <button class="btn primary lg block" type="submit">Sign in</button>
+</form>
+<p class="small muted section-sm">Students do not use a password: <a href="{% url 'exam_signin' %}">start an examination</a>.</p>
 {% endblock %}

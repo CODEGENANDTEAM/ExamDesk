@@ -1,19 +1,25 @@
-{% extends "base.html" %}
-{% block title %}Question{% endblock %}
+{% extends "staff_base.html" %}{% load ui %}
+{% block title %}{% if question %}Edit question{% else %}Add question{% endif %}{% endblock %}
 {% block content %}
-<div class="page-head"><h1>{% if question %}Edit question{% else %}Add question{% endif %}</h1></div>
-<form method="post" class="form">{% csrf_token %}
-  {% if form.non_field_errors %}<div class="notice error">{{ form.non_field_errors|join:" " }}</div>{% endif %}
-  <div class="field required{% if form.text.errors %} has-error{% endif %}"><label for="{{ form.text.id_for_label }}">{{ form.text.label }}</label>{{ form.text }}{{ form.text.errors }}</div>
-  <fieldset class="field required"><legend class="label">Options (4 to 6). Pick the one correct answer.</legend>
-    {% for f in form.option_fields %}{% with forloop.counter as n %}
-      <div class="option-row">{% for c in form.correct %}{% if forloop.counter == n %}{{ c.tag }}{% endif %}{% endfor %}{{ f }}</div>{{ f.errors }}
-    {% endwith %}{% endfor %}
+<div class="page-header"><div class="titles"><nav class="breadcrumb" aria-label="Breadcrumb"><a href="{% url 'question_list' %}">Question bank</a><span class="sep">/</span><span>{% if question %}Edit{% else %}New{% endif %}</span></nav><h1>{% if question %}Edit question{% else %}Add question{% endif %}</h1></div></div>
+<form method="post" class="form wide" novalidate>{% csrf_token %}
+  {% if form.non_field_errors %}<div class="notice error" role="alert">{% icon "alert" %}<div class="body">{% for e in form.non_field_errors %}<span>{{ e }}</span>{% endfor %}</div></div>{% endif %}
+  {% with field=form.text %}{% include "_field.html" %}{% endwith %}
+  <fieldset class="field required{% if form.correct.errors %} has-error{% endif %}">
+    <legend>Options: choose the one correct answer</legend>
+    <div class="radios">{% for f in form.option_fields %}{% with forloop.counter as n %}
+      <div class="option-edit{% if n > 4 %} optional{% endif %}" {% if n > 4 %}data-extra-option{% endif %}>{% for c in form.correct %}{% if forloop.counter == n %}<label class="check" title="Mark option {{ f.label|slice:'-1:' }} correct">{{ c.tag }}<span class="key">{{ f.label|slice:"-1:" }}</span></label>{% endif %}{% endfor %}<label class="sr-only" for="{{ f.id_for_label }}">{{ f.label }}</label>{{ f }}</div>{{ f.errors }}
+    {% endwith %}{% endfor %}</div>
+    <div><button class="btn sm ghost" type="button" data-add-option hidden>{% icon "plus" %}Add option (up to 6)</button></div>
+    <span class="help">Four options by default; add a fifth and sixth if needed. Each question carries the examination's marks per question.</span>
     {{ form.correct.errors }}
   </fieldset>
-  <fieldset class="field"><legend class="label">Topics</legend><div class="checks">{% for c in form.topics %}<label class="check">{{ c.tag }} <span>{{ c.choice_label }}</span></label>{% empty %}<span class="muted small">No topics yet.</span>{% endfor %}</div></fieldset>
-  <div class="field"><label for="{{ form.new_topics.id_for_label }}">{{ form.new_topics.label }}</label>{{ form.new_topics }}<span class="help" id="{{ form.new_topics.auto_id }}_helptext">{{ form.new_topics.help_text }}</span>{{ form.new_topics.errors }}</div>
-  <p class="small muted">Each question is worth 1 mark.{% if question %} If students already answered this question, saving creates a new version and retires the old one.{% endif %}</p>
-  <div class="form-actions"><button class="btn primary" type="submit">Save question</button><a class="btn" href="{% url 'question_list' %}">Cancel</a></div>
+  <div class="form-grid">
+    {% with field=form.subject %}{% include "_field.html" %}{% endwith %}
+    {% with field=form.new_topics %}{% include "_field.html" %}{% endwith %}
+  </div>
+  {% with field=form.topics %}{% include "_field.html" %}{% endwith %}
+  {% if question %}<p class="help">If students already answered this question, saving creates a new version and retires the old one; past attempts keep the original.</p>{% endif %}
+  <div class="form-actions"><button class="btn primary" type="submit">Save question</button><a class="btn ghost" href="{% url 'question_list' %}">Cancel</a></div>
 </form>
 {% endblock %}

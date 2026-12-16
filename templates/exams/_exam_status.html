@@ -1,0 +1,1 @@
+{% if phase == "live" %}<span class="status ok live">Live</span>{% elif phase == "upcoming" %}<span class="status info">Scheduled</span>{% elif phase == "draft" %}<span class="status muted">Draft</span>{% elif e.status == "closed" or phase == "past" %}<span class="status plain muted">{% if e.results_published %}Results released{% else %}Closed{% endif %}</span>{% endif %}

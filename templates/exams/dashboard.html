@@ -1,17 +1,121 @@
-{% extends "base.html" %}
-{% block title %}Exams{% endblock %}
+{% extends "staff_base.html" %}{% load ui %}
+{% block title %}Dashboard{% endblock %}
 {% block content %}
-<div class="page-head"><div><div class="eyebrow">{{ college.name }}</div><h1>Exams</h1></div><a class="btn primary" href="{% url 'exam_new' %}">New exam</a></div>
-<div class="table-wrap"><table>
-  <thead><tr><th>Exam</th><th>Classes</th><th>Window (IST)</th><th class="num">Questions</th><th>Status</th><th>Code</th><th></th></tr></thead>
-  <tbody>{% for e in exams %}<tr>
-    <td><a href="{% url 'exam_detail' e.pk %}">{{ e.title }}</a></td>
-    <td class="small">{% for c in e.classes.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
-    <td class="small mono">{{ e.starts_at|date:"d M H:i" }} – {{ e.ends_at|date:"d M H:i" }}</td>
-    <td class="num">{{ e.num_questions }}</td>
-    <td><span class="pill {{ e.status }}">{{ e.get_status_display }}</span></td>
-    <td class="mono">{{ e.code|default:"" }}</td>
-    <td class="actions-cell">{% if e.status != 'draft' %}<div class="row"><a class="btn small" href="{% url 'exam_monitor' e.pk %}">Monitor</a><a class="btn small" href="{% url 'exam_results' e.pk %}">Results</a></div>{% else %}<a class="btn small" href="{% url 'exam_detail' e.pk %}">Open draft</a>{% endif %}</td>
-  </tr>{% empty %}<tr><td colspan="7" class="empty">No exams yet. Add questions to the bank, then create an exam.</td></tr>{% endfor %}</tbody>
-</table></div>
+<div class="page-header">
+  <div class="titles">
+    <span class="eyebrow">{% now "l, j F Y" %} · {{ college.name }}</span>
+    <h1>Welcome back, {{ user.first_name|default:user.username }}</h1>
+  </div>
+  <div class="actions">
+    {% if user.is_college_admin %}<a class="btn" href="{% url 'student_import' %}">{% icon "upload" %}Import students</a>{% endif %}
+    <a class="btn primary" href="{% url 'exam_new' %}">{% icon "plus" %}New examination</a>
+  </div>
+</div>
+
+<section class="kpis" aria-label="Key figures">
+  <div class="kpi"><span class="label">{% icon "exam" %}Examinations</span><span class="value">{{ kpi.exams }}</span><span class="meta">{{ kpi.exams_live }} live · {{ kpi.exams_upcoming }} scheduled</span></div>
+  <div class="kpi"><span class="label">{% icon "students" %}Students</span><span class="value">{{ kpi.students }}</span><span class="meta">{% if user.is_college_admin %}active, all classes{% else %}in your classes{% endif %}</span></div>
+  <div class="kpi"><span class="label">{% icon "check" %}Average score</span><span class="value">{% if kpi.average is not None %}{{ kpi.average }}<small>%</small>{% else %}–{% endif %}</span><span class="meta">{{ kpi.graded }} graded attempt{{ kpi.graded|pluralize }}</span></div>
+  {% if user.is_college_admin %}<div class="kpi"><span class="label">{% icon "faculty" %}Faculty</span><span class="value">{{ kpi.faculty }}</span><span class="meta">{{ kpi.subjects }} subject{{ kpi.subjects|pluralize }} · {{ summary.departments }} department{{ summary.departments|pluralize }}</span></div>
+  {% else %}<div class="kpi"><span class="label">{% icon "layers" %}Subjects</span><span class="value">{{ kpi.subjects }}</span><span class="meta">available to you</span></div>{% endif %}
+</section>
+
+{% if user.is_college_admin %}
+<p class="summary-line" aria-label="Institution">
+  <span><b>{{ summary.classes }}</b> classes</span>
+  <span><b>{{ summary.questions }}</b> questions in the bank</span>
+  <span><b>{{ summary.pcs_authorised }}</b> authorised lab PCs</span>
+  {% if summary.pcs_pending %}<span class="attention"><a href="{% url 'lab_pc_list' %}?view=pending"><b>{{ summary.pcs_pending }}</b> PC{{ summary.pcs_pending|pluralize }} awaiting review</a></span>{% endif %}
+  <span>Network restriction: <b>{% if settings_state.networks %}on{% else %}off{% endif %}</b></span>
+  <span>Lab-PC verification: <b>{% if settings_state.attestation %}on{% else %}off{% endif %}</b></span>
+  <span>Authorised PCs only: <b>{% if settings_state.authorised_pcs %}on{% else %}off{% endif %}</b></span>
+  <span>Exam permissions: <b>{% if settings_state.permissions %}enforced{% else %}open{% endif %}</b></span>
+</p>
+{% endif %}
+
+{% if live %}
+<section class="panel section-sm" aria-labelledby="live-h">
+  <div class="panel-head"><h2 id="live-h">Live now</h2><span class="meta">{{ live|length }} examination{{ live|length|pluralize }} in progress</span></div>
+  <div class="table-wrap"><table class="table dense responsive">
+    <thead><tr><th>Examination</th><th>Code</th><th>Closes</th><th class="num">Signed in</th><th class="num">Submitted</th><th></th></tr></thead>
+    <tbody>{% for e in live %}<tr>
+      <td data-label="Examination"><a class="row-link" href="{% url 'exam_detail' e.pk %}">{{ e.title }}</a><span class="sub">{{ e.subject|default:"" }}{% if e.subject %} · {% endif %}{% for c in e.classes.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span></td>
+      <td data-label="Code"><span class="code-chip">{{ e.code }}</span></td>
+      <td data-label="Closes" class="nowrap">{{ e.ends_at|date:"H:i" }}</td>
+      <td data-label="Signed in" class="num">{{ e.n_attempts }}</td>
+      <td data-label="Submitted" class="num">{{ e.n_submitted }}</td>
+      <td class="actions"><div class="cluster"><a class="btn sm primary" href="{% url 'exam_monitor' e.pk %}">{% icon "monitor" %}Monitor</a><a class="btn sm" href="{% url 'exam_projector' e.pk %}">Projector</a></div></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+
+<div class="grid-3 section-sm">
+  <section class="panel" aria-labelledby="scores-h">
+    <div class="panel-head"><h2 id="scores-h">Average scores by subject</h2><span class="meta">graded attempts</span></div>
+    <div class="panel-body">
+      {% if by_subject %}<div class="bars" role="list">{% for s in by_subject %}
+        <div class="bar-row" role="listitem"><span class="name" title="{{ s.name }}">{{ s.name }}<small>{{ s.n }}</small></span><meter class="bar-fill" min="0" max="100" value="{{ s.avg }}" aria-label="{{ s.name }}: {{ s.avg }} percent average">{{ s.avg }}%</meter><span class="pct">{{ s.avg|floatformat:0 }}%</span></div>
+      {% endfor %}</div>
+      {% else %}<div class="empty compact">{% icon "check" %}<strong>No graded attempts yet</strong><p>Averages appear once students submit an examination.</p></div>{% endif %}
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="activity-h">
+    <div class="panel-head"><h2 id="activity-h">Recent activity</h2>{% if user.is_college_admin %}<a href="{% url 'audit_log' %}">Audit log</a>{% else %}<span class="meta">your actions</span>{% endif %}</div>
+    <div class="panel-body">
+      {% if activity %}<ul class="feed">{% for a in activity %}
+        <li><span class="mark {{ a.tone }}" aria-hidden="true"></span><span class="what"><strong>{{ a.label }}</strong><span>{{ a.e.target }}{% if user.is_college_admin and a.e.actor %} · {{ a.e.actor.username }}{% endif %}</span></span><time datetime="{{ a.e.created_at|date:'c' }}">{{ a.e.created_at|date:"d M, H:i" }}</time></li>
+      {% endfor %}</ul>
+      {% else %}<div class="empty compact">{% icon "audit" %}<strong>Nothing recorded yet</strong></div>{% endif %}
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="cal-h">
+    <div class="panel-head"><h2 id="cal-h">Upcoming examinations</h2><a href="{% url 'exam_list' %}?view=upcoming">All scheduled</a></div>
+    <div class="panel-body">
+      <div class="cal-head"><strong>{{ cal.first|date:"F Y" }}</strong>
+        <span class="cluster"><a class="icon-button" href="?month={{ cal.prev }}" aria-label="Previous month">{% icon "chevron-left" %}</a><a class="icon-button" href="?month={{ cal.next }}" aria-label="Next month">{% icon "chevron-right" %}</a></span></div>
+      <div class="mini-cal" role="grid" aria-label="{{ cal.first|date:'F Y' }}: {{ cal.count }} examination day{{ cal.count|pluralize }}">
+        {% for d in "MTWTFSS" %}<span class="dow" aria-hidden="true">{{ d }}</span>{% endfor %}
+        {% for week in cal.weeks %}{% for d in week %}{% if d.day %}{% if d.exams %}<a class="day has-exam{% if d.today %} today{% endif %}" href="{% url 'exam_detail' d.exams.0.pk %}" title="{% for e in d.exams %}{{ e.title }} {{ e.starts_at|date:'H:i' }}{% if not forloop.last %}; {% endif %}{% endfor %}" aria-label="{{ d.day }}: {{ d.exams|length }} examination{{ d.exams|length|pluralize }}">{{ d.day }}</a>{% else %}<span class="day{% if d.today %} today{% endif %}">{{ d.day }}</span>{% endif %}{% else %}<span class="day empty" aria-hidden="true"></span>{% endif %}{% endfor %}{% endfor %}
+      </div>
+      <div class="next-up">{% if next_exam %}<span class="eyebrow">{% if next_exam.starts_at <= now %}In progress{% else %}Next examination{% endif %}</span><a href="{% url 'exam_detail' next_exam.pk %}"><strong>{{ next_exam.title }}</strong></a><span class="muted">{{ next_exam.starts_at|date:"D d M, H:i" }} IST · {{ next_exam.duration_minutes }} min</span>{% else %}<span class="muted">No examination is scheduled.</span>{% endif %}</div>
+    </div>
+  </section>
+</div>
+
+<div class="grid-2 section-sm">
+  <section class="panel" aria-labelledby="up-h">
+    <div class="panel-head"><h2 id="up-h">Scheduled</h2><a href="{% url 'exam_list' %}?view=upcoming">View all</a></div>
+    {% if upcoming %}<div class="table-wrap"><table class="table dense responsive">
+      <thead><tr><th>Examination</th><th>Opens (IST)</th><th>Code</th></tr></thead>
+      <tbody>{% for e in upcoming %}<tr><td data-label="Examination"><a class="row-link" href="{% url 'exam_detail' e.pk %}">{{ e.title }}</a><span class="sub">{% for c in e.classes.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span></td><td data-label="Opens" class="nowrap">{{ e.starts_at|date:"d M, H:i" }}</td><td data-label="Code"><span class="code-chip">{{ e.code }}</span></td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<div class="empty compact">{% icon "calendar" %}<strong>Nothing scheduled</strong><p>Publish a draft to give it a sign-in code and a slot.</p></div>{% endif %}
+  </section>
+  {% if user.is_college_admin %}
+  <section class="panel" aria-labelledby="sec-h">
+    <div class="panel-head"><h2 id="sec-h">Security events</h2><a href="{% url 'audit_students' %}">Student activity</a></div>
+    <div class="panel-body">{% if security_events %}<ul class="feed">{% for ev in security_events %}
+      <li><span class="mark {% if ev.kind == 'recovery_used' %}ok{% elif ev.kind == 'signin_refused' %}warn{% else %}danger{% endif %}" aria-hidden="true"></span><span class="what"><strong>{{ ev.student.roll_no }} · {{ ev.get_kind_display }}</strong><span>{{ ev.exam.title }}{% if ev.detail %} · {{ ev.detail }}{% endif %}</span></span><time datetime="{{ ev.created_at|date:'c' }}">{{ ev.created_at|date:"d M, H:i" }}</time></li>
+    {% endfor %}</ul>{% else %}<div class="empty compact">{% icon "shield" %}<strong>No security events this week</strong></div>{% endif %}</div>
+  </section>
+  {% else %}
+  <section class="panel" aria-labelledby="drafts-h">
+    <div class="panel-head"><h2 id="drafts-h">Drafts</h2><a href="{% url 'exam_list' %}?view=draft">View all</a></div>
+    {% if drafts %}<div class="table-wrap"><table class="table dense responsive"><thead><tr><th>Examination</th><th class="num">Questions</th><th></th></tr></thead>
+      <tbody>{% for e in drafts %}<tr><td data-label="Examination"><a class="row-link" href="{% url 'exam_detail' e.pk %}">{{ e.title }}</a><span class="sub">{{ e.starts_at|date:"d M, H:i" }}</span></td><td class="num" data-label="Questions">{{ e.num_questions }}</td><td class="actions"><a class="btn sm" href="{% url 'exam_edit' e.pk %}">Edit</a></td></tr>{% endfor %}</tbody></table></div>
+    {% else %}<div class="empty compact">{% icon "exam" %}<strong>No drafts</strong></div>{% endif %}
+  </section>
+  {% endif %}
+</div>
+
+<section class="section" aria-labelledby="qa-h">
+  <h2 id="qa-h" class="sr-only">Quick actions</h2>
+  <div class="quick-actions">
+    <a class="quick-action" href="{% url 'exam_new' %}"><span class="qa-icon">{% icon "plus" %}</span><span><strong>Create examination</strong><span>Draft, choose classes and marks</span></span></a>
+    <a class="quick-action" href="{% url 'exam_list' %}?view=draft"><span class="qa-icon">{% icon "calendar" %}</span><span><strong>Schedule examination</strong><span>Publish a draft with its window</span></span></a>
+    {% if user.is_college_admin %}<a class="quick-action" href="{% url 'student_import' %}"><span class="qa-icon">{% icon "upload" %}</span><span><strong>Import students</strong><span>CSV, Excel or Google Sheets</span></span></a>{% else %}<a class="quick-action" href="{% url 'question_new' %}"><span class="qa-icon">{% icon "bank" %}</span><span><strong>Add a question</strong><span>Four options by default</span></span></a>{% endif %}
+    <a class="quick-action" href="{% url 'question_import' %}"><span class="qa-icon">{% icon "upload" %}</span><span><strong>Import questions</strong><span>CSV or Excel, with preview</span></span></a>
+  </div>
+</section>
 {% endblock %}

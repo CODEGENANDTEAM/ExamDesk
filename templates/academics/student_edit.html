@@ -1,8 +1,8 @@
-{% extends "base.html" %}
-{% block title %}Student{% endblock %}
+{% extends "staff_base.html" %}{% load ui %}
+{% block title %}{% if student %}{{ student.roll_no }}{% else %}Add student{% endif %}{% endblock %}
 {% block content %}
-<div class="page-head"><h1>{% if student %}{{ student.roll_no }}{% else %}Add student{% endif %}</h1></div>
-<form method="post" class="form">{% csrf_token %}{% include "_form.html" %}
-  <div class="form-actions"><button class="btn primary" type="submit">Save</button><a class="btn" href="{% url 'student_list' %}">Cancel</a></div>
+<div class="page-header"><div class="titles"><nav class="breadcrumb" aria-label="Breadcrumb"><a href="{% url 'student_list' %}">Students</a><span class="sep">/</span><span>{% if student %}{{ student.roll_no }}{% else %}New{% endif %}</span></nav><h1>{% if student %}{{ student.name }}{% else %}Add student{% endif %}</h1></div></div>
+<form method="post" class="form" novalidate>{% csrf_token %}<div class="form-grid">{% include "_form.html" %}</div>
+  <div class="form-actions"><button class="btn primary" type="submit">Save</button><a class="btn ghost" href="{% url 'student_list' %}">Cancel</a></div>
 </form>
 {% endblock %}

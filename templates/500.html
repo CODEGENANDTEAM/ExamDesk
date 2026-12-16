@@ -6,17 +6,18 @@
   <title>Something went wrong · ExamDesk</title>
   <link rel="icon" href="{% static 'img/examdesk-mark.svg' %}" type="image/svg+xml">
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
-  <script src="{% static 'js/theme.js' %}"></script>
 </head>
 <body>
-<header class="topbar"><a class="brand" href="/">ExamDesk</a></header>
-<main class="page" id="main">
-  <div class="error-page">
-    <div class="code">ERROR 500</div>
-    <h1>Something went wrong</h1>
-    <p>ExamDesk hit an error on this page. If you were writing an exam, your saved answers are safe: go back and continue. If it keeps happening, tell your invigilator.</p>
-    <div class="row"><a class="btn primary" href="/">Go to the start page</a><a class="btn" href="/exam/">Student sign-in</a></div>
-  </div>
-</main>
+<div class="student-shell">
+  <header class="student-bar"><a class="brand" href="/">ExamDesk</a></header>
+  <main class="student-main" id="main">
+    <div class="error-page">
+      <div class="code">ERROR 500</div>
+      <h1>Something went wrong</h1>
+      <p class="t-lede">ExamDesk hit an error on this page. If you were writing an examination, your saved answers are safe: go back and continue. If it keeps happening, tell your invigilator.</p>
+      <div class="cluster"><a class="btn primary" href="/">Go to the start page</a><a class="btn" href="/exam/">Student sign-in</a></div>
+    </div>
+  </main>
+</div>
 </body>
 </html>

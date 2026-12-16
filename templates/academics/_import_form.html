@@ -1,5 +1,11 @@
-<form method="post" enctype="multipart/form-data" class="form card">{% csrf_token %}
-  {% include "_form.html" %}
-  <input type="hidden" name="action" value="preview">
-  <div class="form-actions"><button class="btn primary" type="submit">Preview import</button></div>
+{% load ui %}<form method="post" enctype="multipart/form-data" class="panel" novalidate>{% csrf_token %}
+  <div class="panel-head"><h2>Upload</h2><span class="meta">Nothing is saved until you confirm the preview</span></div>
+  <div class="panel-body stack">
+    {% if form.non_field_errors %}<div class="notice error" role="alert">{% icon "alert" %}<div class="body">{% for e in form.non_field_errors %}<span>{{ e }}</span>{% endfor %}</div></div>{% endif %}
+    {% with field=form.file %}{% include "_field.html" %}{% endwith %}
+    <div class="or-rule">or</div>
+    {% with field=form.sheet_url %}{% include "_field.html" %}{% endwith %}
+    <input type="hidden" name="action" value="preview">
+    <div class="form-actions"><button class="btn primary" type="submit">Preview import</button></div>
+  </div>
 </form>

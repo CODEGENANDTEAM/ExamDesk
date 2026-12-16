@@ -1,7 +1,8 @@
-{% extends "base.html" %}{% block title %}Not allowed{% endblock %}
+{% extends "public_base.html" %}
+{% block title %}Not allowed{% endblock %}
 {% block content %}<div class="error-page">
   <div class="code">ERROR 403</div>
   <h1>Not allowed</h1>
-  <p>You do not have access to this page. If you think you should, ask your college admin.</p>
-  <div class="row"><a class="btn primary" href="{% url 'home' %}">Go to the start page</a></div>
+  <p class="t-lede">You do not have access to this page. If you think you should, ask your college administrator.</p>
+  <div class="cluster"><a class="btn primary" href="{% url 'home' %}">Go to the start page</a><a class="btn" href="{% url 'exam_signin' %}">Student sign-in</a></div>
 </div>{% endblock %}

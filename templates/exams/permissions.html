@@ -1,0 +1,39 @@
+{% extends "staff_base.html" %}{% load ui %}
+{% block title %}Examination permissions{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="titles"><span class="eyebrow">Administration</span><h1>Examination permissions</h1>
+    <p class="t-subtitle">Grant faculty the departments, subjects or classes they may create and run examinations for. A faculty member may act on an examination when every class and its subject are covered by their grants. College admins are never restricted.</p></div>
+  <div class="actions"><a class="btn" href="{% url 'college_settings' %}#permissions">{% icon "settings" %}Enforcement setting</a></div>
+</div>
+<div class="notice {% if college.enforce_exam_permissions %}success{% else %}info{% endif %} mb">{% icon "shield" %}<span>{% if college.enforce_exam_permissions %}<strong>Enforced.</strong> Faculty only see and act on examinations within their grants; everything is checked on the server.{% else %}<strong>Not enforced.</strong> Every faculty member can create and run any examination of the college. Prepare grants here, then turn on enforcement in settings.{% endif %}</span></div>
+<div class="grid-main">
+  <section class="panel"><div class="panel-head"><h2>Grants</h2><span class="meta">{{ grants|length }} total</span></div>
+    <div class="panel-body"><form class="toolbar" method="get" role="search"><div class="field grow"><label for="pq">Search</label><div class="input-icon">{% icon "search" %}<input id="pq" type="search" name="q" value="{{ q }}" placeholder="Faculty, department, subject or class" autocomplete="off"></div></div><button class="btn" type="submit">Search</button>{% if q %}<a class="btn ghost" href="?">Clear</a>{% endif %}</form></div>
+    <div class="table-wrap"><table class="table dense responsive">
+      <thead><tr><th>Faculty</th><th>Applies to</th><th>Create</th><th>Run</th><th>Granted</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>{% for g in grants %}<tr>
+        <td data-label="Faculty"><strong>{{ g.user.display_name }}</strong><span class="sub">{{ g.user.username }}</span></td>
+        <td data-label="Applies to"><span class="tag">{{ g.scope_kind }}</span> {{ g.scope }}</td>
+        <td data-label="Create">{% if g.can_create %}<span class="status ok">Yes</span>{% else %}<span class="status muted">No</span>{% endif %}</td>
+        <td data-label="Run">{% if g.can_run %}<span class="status ok">Yes</span>{% else %}<span class="status muted">No</span>{% endif %}</td>
+        <td data-label="Granted" class="nowrap">{{ g.created_at|date:"d M Y" }}<span class="sub">{{ g.created_by.username|default:"" }}</span></td>
+        <td class="actions"><form method="post" action="{% url 'permission_delete' g.pk %}" class="inline-form" data-confirm="Remove this grant from {{ g.user.username }}?" data-confirm-title="Remove grant" data-confirm-label="Remove" data-confirm-danger>{% csrf_token %}<button class="btn sm danger" type="submit">Remove</button></form></td>
+      </tr>{% empty %}<tr><td colspan="6"><div class="empty">{% icon "shield" %}<strong>{% if q %}No grant matches{% else %}No grants yet{% endif %}</strong><p>Add a grant with the form.</p></div></td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% if ungranted %}<div class="panel-foot">Faculty without any grant (they can do nothing while enforcement is on): {% for u in ungranted %}<strong>{{ u.username }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+  </section>
+  <section class="panel"><div class="panel-head"><h2>Add a grant</h2></div>
+    <form method="post" class="panel-body stack" novalidate>{% csrf_token %}
+      {% if form.non_field_errors %}<div class="notice error" role="alert">{% icon "alert" %}<div class="body">{% for e in form.non_field_errors %}<span>{{ e }}</span>{% endfor %}</div></div>{% endif %}
+      {% with field=form.user %}{% include "_field.html" %}{% endwith %}
+      {% with field=form.scope %}{% include "_field.html" %}{% endwith %}
+      <div data-scope-field="department">{% with field=form.department %}{% include "_field.html" %}{% endwith %}</div>
+      <div data-scope-field="subject">{% with field=form.subject %}{% include "_field.html" %}{% endwith %}</div>
+      <div data-scope-field="class">{% with field=form.class_group %}{% include "_field.html" %}{% endwith %}</div>
+      <div>{% with field=form.can_create %}{% include "_field.html" %}{% endwith %}{% with field=form.can_run %}{% include "_field.html" %}{% endwith %}</div>
+      <div class="form-actions"><button class="btn primary" type="submit">Grant</button></div>
+    </form>
+  </section>
+</div>
+{% endblock %}

@@ -1,25 +1,37 @@
-{% extends "base.html" %}
+{% extends "staff_base.html" %}{% load ui %}
 {% block title %}Results · {{ exam.title }}{% endblock %}
 {% block content %}
-<div class="page-head"><div><div class="eyebrow">Results{% if exam.results_published %} · visible to students{% else %} · hidden from students{% endif %}</div><h1>{{ exam.title }}</h1></div>
-  <div class="row">
-    <a class="btn" href="{% url 'exam_results_csv' exam.pk %}">Download CSV</a>
-    <form method="post" action="{% url 'exam_publish_results' exam.pk %}" class="inline-form"{% if not exam.results_published %} data-confirm="Publish results? Students can then see their score and the correct answers."{% endif %}>{% csrf_token %}
+<div class="page-header">
+  <div class="titles">
+    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{% url 'exam_list' %}">Examinations</a><span class="sep">/</span><a href="{% url 'exam_detail' exam.pk %}">{{ exam.title }}</a><span class="sep">/</span><span>Results</span></nav>
+    <h1>Results</h1>
+    <div class="cluster">{% if exam.results_published %}<span class="status ok">Released to students</span>{% else %}<span class="status muted">Not released</span>{% endif %}<span class="muted small">{{ exam.total_marks }} marks · {{ exam.num_questions }} questions × {{ exam.marks_per_question }}</span></div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'exam_results_csv' exam.pk %}">{% icon "download" %}Download CSV</a>
+    <form method="post" action="{% url 'exam_publish_results' exam.pk %}" class="inline-form"{% if not exam.results_published %} data-confirm="Release results? Students who sign in again with the exam code see their score and the correct answers." data-confirm-title="Release results" data-confirm-label="Release"{% endif %}>{% csrf_token %}
       <input type="hidden" name="publish" value="{% if exam.results_published %}0{% else %}1{% endif %}">
-      <button class="btn {% if not exam.results_published %}primary{% endif %}" type="submit">{% if exam.results_published %}Hide results{% else %}Publish results{% endif %}</button></form>
-  </div></div>
-<div class="figures">
-  <div class="figure"><div class="value">{{ scored }}</div><div class="label">graded</div></div>
-  <div class="figure"><div class="value">{{ avg|default:"–" }}</div><div class="label">average of {{ exam.num_questions }}</div></div>
+      <button class="btn{% if not exam.results_published %} primary{% endif %}" type="submit"{% if not exam.results_published and not releasable %} disabled title="Results can be released once the exam is closed and every attempt is submitted."{% endif %}>{% if exam.results_published %}Withdraw results{% else %}Release results{% endif %}</button></form>
+  </div>
 </div>
-<div class="table-wrap section"><table>
-  <thead><tr><th>Roll no</th><th>Name</th><th>Class</th><th>Status</th><th class="num">Score</th><th class="num">Violations</th><th>Submitted</th><th></th></tr></thead>
+{% if not exam.results_published and not releasable %}<div class="notice info mb">{% icon "clock" %}<span>Results can be released once the examination has closed and every attempt is submitted. Correct answers are never sent while anyone can still write.</span></div>{% endif %}
+<p class="summary-line"><span><b>{{ scored }}</b> graded</span><span>Average <b>{% if avg is not None %}{{ avg }}{% else %}–{% endif %}</b> / {{ exam.total_marks }}</span><span>Highest <b>{{ high|default_if_none:"–" }}</b></span><span>Lowest <b>{{ low|default_if_none:"–" }}</b></span><span><b>{{ all_count }}</b> eligible</span></p>
+<form class="toolbar" method="get" role="search">
+  <div class="field grow"><label for="rq">Search</label><div class="input-icon">{% icon "search" %}<input id="rq" type="search" name="q" value="{{ q }}" placeholder="Roll number or name" autocomplete="off"></div></div>
+  <div class="field"><label for="rs">Status</label><div class="select" data-select><select id="rs" name="status" data-autosubmit><option value="">All</option><option value="submitted"{% if status == "submitted" %} selected{% endif %}>Submitted</option><option value="absent"{% if status == "absent" %} selected{% endif %}>Absent</option><option value="not_started"{% if status == "not_started" %} selected{% endif %}>Not started</option><option value="in_progress"{% if status == "in_progress" %} selected{% endif %}>Writing</option><option value="locked"{% if status == "locked" %} selected{% endif %}>Locked</option></select></div></div>
+  <button class="btn" type="submit">Apply</button>{% if q or status %}<a class="btn ghost" href="?">Clear</a>{% endif %}
+  <span class="count">{{ rows|length }} shown</span>
+</form>
+<div class="table-wrap"><table class="table dense responsive">
+  <thead><tr><th>Roll no</th><th>Name</th><th>Class</th><th>Status</th><th class="num">Marks</th><th class="num">Correct</th><th class="num">Violations</th><th>Submitted</th><th><span class="sr-only">Actions</span></th></tr></thead>
   <tbody>{% for r in rows %}<tr>
-    <td class="mono">{{ r.roll_no }}</td><td>{{ r.name }}</td><td>{{ r.class }}</td>
-    <td><span class="pill {{ r.status }}">{{ r.status }}</span></td>
-    <td class="num">{% if r.score is not None %}{{ r.score }} / {{ r.total }}{% else %}–{% endif %}</td>
-    <td class="num">{{ r.violations }}</td><td class="small">{{ r.submit_reason }}</td>
-    <td class="actions-cell"><a class="btn small" href="{% url 'attempt_detail' exam.pk r.student %}">Details</a></td>
-  </tr>{% empty %}<tr><td colspan="8" class="empty">No eligible students.</td></tr>{% endfor %}</tbody>
+    <td data-label="Roll no" class="mono">{{ r.roll_no }}</td><td data-label="Name">{{ r.name }}</td><td data-label="Class">{{ r.class }}</td>
+    <td data-label="Status">{% with s=r.status %}{% include "exams/_row_status.html" %}{% endwith %}</td>
+    <td data-label="Marks" class="num">{% if r.marks is not None %}<strong>{{ r.marks }}</strong> / {{ r.total_marks }}{% else %}–{% endif %}</td>
+    <td data-label="Correct" class="num">{% if r.score is not None %}{{ r.score }} / {{ r.total }}{% else %}–{% endif %}</td>
+    <td data-label="Violations" class="num">{{ r.violations }}</td>
+    <td data-label="Submitted">{{ r.submitted_at|default:"–" }}{% if r.submit_reason %}<span class="sub">{{ r.submit_reason }}</span>{% endif %}</td>
+    <td class="actions"><a class="btn sm" href="{% url 'attempt_detail' exam.pk r.student %}">Details</a></td>
+  </tr>{% empty %}<tr><td colspan="9"><div class="empty compact">{% icon "students" %}<strong>{% if q or status %}No student matches{% else %}No eligible students{% endif %}</strong></div></td></tr>{% endfor %}</tbody>
 </table></div>
 {% endblock %}

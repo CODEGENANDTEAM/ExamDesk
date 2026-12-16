@@ -1,0 +1,15 @@
+{% extends "staff_base.html" %}{% load ui %}
+{% block title %}Subjects{% endblock %}
+{% block content %}
+<div class="page-header"><div class="titles"><span class="eyebrow">Academics</span><h1>Subjects</h1><p class="t-subtitle">Questions and examinations can be tagged with a subject; an examination with a subject draws only from that subject's questions.</p></div></div>
+<div class="grid-main">
+  <div>
+    <form class="toolbar" method="get" role="search"><div class="field grow"><label for="sq">Search</label><div class="input-icon">{% icon "search" %}<input id="sq" type="search" name="q" value="{{ q }}" placeholder="Name or code" autocomplete="off"></div></div><button class="btn" type="submit">Search</button>{% if q %}<a class="btn ghost" href="?">Clear</a>{% endif %}</form>
+    <div class="table-wrap"><table class="table responsive">
+      <thead><tr><th>Subject</th><th>Code</th><th>Department</th><th class="num">Questions</th><th class="num">Exams</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>{% for s in items %}<tr><td data-label="Subject"><strong>{{ s.name }}</strong></td><td data-label="Code" class="mono">{{ s.code|default:"–" }}</td><td data-label="Department">{{ s.department|default:"–" }}</td><td data-label="Questions" class="num"><a href="{% url 'question_list' %}?subject={{ s.pk }}">{{ s.n_questions }}</a></td><td data-label="Exams" class="num">{{ s.n_exams }}</td><td class="actions"><a class="btn sm" href="{% url 'subject_edit' s.pk %}">Edit</a></td></tr>{% empty %}<tr><td colspan="6"><div class="empty">{% icon "layers" %}<strong>{% if q %}No subject matches{% else %}No subjects yet{% endif %}</strong><p>Add the subjects taught in your college.</p></div></td></tr>{% endfor %}</tbody>
+    </table></div>
+  </div>
+  <form method="post" class="panel" novalidate>{% csrf_token %}<div class="panel-head"><h2>Add a subject</h2></div><div class="panel-body stack">{% include "_form.html" %}<div class="form-actions"><button class="btn primary" type="submit">Add subject</button></div></div></form>
+</div>
+{% endblock %}

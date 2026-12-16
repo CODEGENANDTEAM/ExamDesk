@@ -1,0 +1,9 @@
+{% extends "staff_base.html" %}{% load ui %}
+{% block title %}{{ obj.name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="titles"><nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{ back }}">{{ kind_label }}</a><span class="sep">/</span><span>{{ obj.name }}</span></nav><h1>{{ obj.name }}</h1></div></div>
+<form method="post" class="form" novalidate>{% csrf_token %}{% include "_form.html" %}
+  <div class="form-actions"><button class="btn primary" type="submit">Save</button><a class="btn ghost" href="{{ back }}">Cancel</a></div>
+</form>
+<form method="post" class="form-section section form" data-confirm="Delete {{ obj.name }}? {{ delete_note }}" data-confirm-title="Delete" data-confirm-label="Delete" data-confirm-danger>{% csrf_token %}<input type="hidden" name="delete" value="1"><h2>Delete</h2><p class="help">{{ delete_note }}</p><div><button class="btn danger" type="submit">Delete {{ obj.name }}</button></div></form>
+{% endblock %}
