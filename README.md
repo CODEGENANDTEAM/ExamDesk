@@ -26,9 +26,34 @@ inline script or style).
 | Role | Can |
 |---|---|
 | Platform superuser | Django admin at `/django-admin/` (colleges, users). Nobody else can open it. |
-| College admin | Faculty accounts, classes/batches, students (CSV / Excel / Google Sheets import with preview), college settings: allowed networks, trusted AxonDesk tenants, violation policy. Everything faculty can do. |
-| Faculty | Question bank (MCQ, 4–6 options, one correct, 1 mark, topics, CSV/XLSX import), exams, projector code, live monitor, results. |
-| Student | No password. Signs in with roll number + exam code (+ student ID when the college imported one). |
+| College admin | Institutional overview; faculty accounts; departments, subjects, classes/batches; students (CSV / Excel / Google Sheets import with preview); lab-computer registry; examination permissions; college settings: allowed networks, trusted AxonDesk tenants, authorised-PCs-only, violation policy, permission enforcement; admin and student activity logs. Everything faculty can do, never restricted by permissions. |
+| Faculty | Question bank (MCQ, four options by default, up to six, one correct, subject + topics, CSV/XLSX import), exams (subject, classes, questions × marks per question, duration, window), projector code, live monitor (invigilator view), results. With permissions enforced: only for the departments / subjects / classes granted to them. |
+| Student | No password. Signs in with exam code + roll number + student ID, lands on their dashboard (this exam with its status and countdown, instructions, their own examination history and released results), then the waiting room, warning and exam. |
+
+### Departments, subjects, lab PCs, permissions
+
+- **Departments and subjects** (`academics.Department`, `academics.Subject`): classes, questions and exams
+  link to them (nullable, so older data is unchanged). An exam with a subject draws only from that
+  subject's questions. The question import accepts an optional `subject` column (name or code).
+- **Lab computers** (`exams.LabComputer`): every PC that passes AxonDesk attestation is recorded with its
+  hostname, AxonDesk device id, first/last seen and check-in count. Admins authorise, revoke or label
+  them (audit-logged). With **Only authorised lab PCs may sit exams** on, sign-in from an attested PC that
+  is not authorised is refused (`device_unauthorised`, shown on the monitor and in the student log) with a
+  message naming the PC. The invigilator's **Allow unverified device** still admits one student (it skips
+  attestation altogether) and is audit-logged; the student's sign-in event records the waiver.
+- **Examination permissions** (`exams.ExamPermission`): grants of a department, subject or class with
+  *create* and/or *run*. With **Enforce examination permissions** on, a faculty member may act on an exam
+  only when every class and its subject are covered (a department grant covers its subjects and classes).
+  *Create* = new/edit/publish; *run* = projector, monitor (HTTP and websocket), invigilator actions,
+  results. Enforced in `exams/permissions.py` on every faculty view and the monitor consumer; admins are
+  never restricted; with enforcement off, nothing changes for existing colleges.
+- **Mark for review** (`AttemptQuestion.marked_for_review`, `POST /exam/api/mark/`): persisted per answer
+  with the same guards as an answer (not before the start, not while locked, not after submit); shown in
+  the navigator, the submit summary and the staff attempt page.
+- **Marks per question** (`Exam.marks_per_question`, default 1): total marks = questions × marks; results
+  and CSV show marks next to the raw correct count.
+- **Submission receipt**: an HMAC-derived code (`services.receipt_code`) with the time and answered count,
+  shown to the student and on the staff attempt page; it contains no answers.
 
 Every query is scoped to the signed-in user's college; another college's objects
 answer 404.
@@ -39,8 +64,9 @@ answer 404.
    25, 35 or any N up to the pool, duration, opening window) and **publish** it.
    Publishing creates a 6-character code without look-alike characters; show it
    with **Projector code**.
-2. Students open `https://examdesk.codexonic.cloud/exam/`, type the code and their
-   roll number. Sign-in marks attendance (time, IP, AxonDesk PC name). One
+2. Students open `https://examdesk.codexonic.cloud/exam/`, type the code, their
+   roll number and student ID, and land on their dashboard (`/exam/home/`), which takes them into
+   the waiting room (and moves there by itself when the warning opens). Sign-in marks attendance (time, IP, AxonDesk PC name). One
    attempt per student per exam; a second sign-in from another browser is refused
    until the invigilator presses **Allow move**.
 3. The exam runs in full screen. Answers autosave on every change; if the network
@@ -87,7 +113,7 @@ settings, every invigilator action including recovery codes with their reason) a
 **Student activity** (sign-in, waiting room, warning acknowledgement, each violation,
 lock/unlock, submits, recovery). Both filter by exam, class, roll number, type and
 date, newest first, and export CSV (formula-injection safe). Rows are colour coded
-through `--event-*` CSS variables, always with an icon and a text label.
+through `--event-*` CSS variables, always as a status label with its text.
 
 ### Violation policy (server-enforced)
 
@@ -160,25 +186,63 @@ Tests:
 CI (`.github/workflows/ci.yml`) runs the checks, a production-settings check,
 shell syntax and the test suite on every push and pull request.
 
+### Design system
+
+One stylesheet, `static/css/app.css`, in numbered sections: fonts, tokens, base/text styles, app shell,
+page header/toolbar/tabs/segmented/pagination, buttons, form controls, tables/status labels, panels/KPIs/
+charts/calendar, notices/empty states/toasts, dialog/menus/command palette, student pages, the examination
+interface, the live monitor, projector/errors, responsive (320 → 2560), reduced motion, print. Components
+use only semantic tokens. Behaviour lives in `static/js/app.js` (toasts, dialogs and confirm forms,
+sidebar drawer, menus, security-alert notifications, command palette on Ctrl/⌘+K or `/`, theme) and
+`static/js/components.js` (custom select/listbox with keyboard and type-ahead and a searchable variant,
+date and date-time picker, number stepper, file drop zone). Every enhanced control keeps the real
+`<select>` / `<input>` as the source of truth, so forms work and validate on the server without JavaScript.
+Templates: `staff_base.html` (sidebar + top bar), `public_base.html` (student and sign-in pages, always
+light), `_field.html` / `_form.html` (one field renderer for every form), `{% icon %}` from
+`accounts/templatetags/ui.py` (SVG sprite `static/img/icons.svg`).
+
 ### Colours
 
-The palette is exactly four colours, set once at the top of `static/css/app.css`:
-Linen `#FBF5EE` (page), Sandstone `#EADCCB` (lines, panels, selected answer),
-Sienna `#8A2E0B` (primary action, links, focus, every lock / violation / danger state)
-and Espresso `#1C1410` (text; muted text is Espresso at 65 %), plus white for text on
-Sienna and card interiors. Everything else (`--primary`, `--danger`, `--success`,
-`--event-*` …) is a semantic variable built from them. In the dark theme Sienna is never
-used for text: danger shows as a Linen label on a Sienna fill, bar or border. Every text
-pair is at least 4.5:1.
+Semantic tokens at the top of `static/css/app.css` (`--bg`, `--surface`, `--line`, `--text`,
+`--text-muted`, `--primary`, `--link`, `--focus`, `--selected`, `--ok`/`--warn`/`--danger` and their
+`-bg`/`-line`, `--event-*`); swap a value in one place.
 
-### Fonts
+| Light | | Dark (staff only) | |
+|---|---|---|---|
+| Paper `#F6F5F1` | page | Jet black `#0A0A0A` | page |
+| Sheet `#FCFBF9` | tables, panels, exam sheet | `#141414` / `#1C1C1C` | raised surfaces |
+| Rule `#E1DED6` | hairlines | `#2A2A2A` | hairlines |
+| Slate `#565C66` | muted text | Linen 70 % `#B3AFAA` | muted text |
+| Graphite `#16191D` | text | Linen `#FBF5EE` | text; primary buttons are Linen with `#0A0A0A` text |
+| Admiralty `#1E3A5F` / Deep `#152B47` | primary actions, links, focus, selection (never a status) | Admiralty-lit `#93B4DC` | links, focus, selection only |
+| Harbour Tint `#E6ECF3` | selected rows / options | `#17212C` | selected |
+| Verified `#1D6B47` on `#E2F0E7`, Caution `#7F5300` on `#FAEFD6`, Alert `#A12B22` on `#FAE3E0` | status, always with a text label | `#5DBE8C`, `#E0A83A`, `#F2867C` as text/borders | status |
 
-The Ledger look uses Instrument Serif (headings) and Inter Tight (body). Nothing
-is fetched from a CDN (exam pages must load on a lab network without internet), so
-the CSS falls back to Georgia and the system UI font unless the fonts are installed
-on the lab PCs. To self-host them, put the `.woff2` files (both are under the SIL
-Open Font License) in `static/fonts/` and add `@font-face` rules at the top of
-`static/css/app.css`.
+Student pages, the projector and the examination screen are locked to the light theme
+(`data-theme-lock`). Every text pair is at least 4.5:1.
+
+### Typography (AxonDesk's, exactly)
+
+Bundled in `static/fonts/` (woff2, latin + latin-ext, from Google Fonts, SIL Open Font License; licences
+`static/fonts/OFL-*.txt`): Instrument Serif 400 normal and italic, Inter Tight 400–700 (variable),
+JetBrains Mono 400–500 (variable). `@font-face` uses paths relative to the stylesheet, so collectstatic /
+WhiteNoise serve them under hashed names as `font/woff2`, allowed by CSP `font-src 'self'`; nothing is
+fetched from Google at runtime. The two most used files are preloaded.
+
+Values taken from AxonDesk (`investor_demo/index.html` and `investor_demo/src/styles.css`):
+
+| Token | Value | AxonDesk source |
+|---|---|---|
+| `--serif` / `--sans` / `--mono` | `"Instrument Serif", Georgia, "Times New Roman", serif` / `"Inter Tight", "Segoe UI", system-ui, sans-serif` / `"JetBrains Mono", ui-monospace, "Cascadia Mono", monospace` | `:root` |
+| body | 15px / 1.5 Inter Tight, antialiased | `body` |
+| page title (`h1`, `.t-title`) | Instrument Serif 400, `clamp(30px, 3.2vw, 42px)` / 1.02, −0.01em | `.topbar h1` |
+| display (`.t-display`) | `clamp(36px, 4.6vw, 62px)` / 1.02, −0.012em | `.lede h2` |
+| heading (`h2`) | 27px / 1.1, −0.005em | `.panel-head h2` |
+| subheading (`h3`) | 22px / 1.1 | `.policy-card-title h3` |
+| figure | 24px / 1.15 serif | `.fact-grid strong` |
+| brand | 27px / 1, −0.01em | `.brand` |
+| eyebrow 13px, subtitle 14px, lede 16px, label 13px, button 14px/500 (compact 13px), input 15px, nav 14.5px, table 14px, th 12.5px/500, status 13px/500, meta 12.5px, mono 12.5px, note 12px mono, empty 14.5px | | matching AxonDesk selectors |
+| responsive | ≤425: h2 24px; ≤375: h1 30px; ≤320: h1 28px; ≥2560: body 17px, h1 54px, h2 33px, h3 26px, figure 28px, brand 34px, table 16px, th 14px, mono 14px, button 16px, input 17px | AxonDesk media queries |
 
 ## Deploying on the VPS next to AxonDesk
 

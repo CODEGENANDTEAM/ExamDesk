@@ -64,7 +64,7 @@
     <div class="panel-head"><h2 id="activity-h">Recent activity</h2>{% if user.is_college_admin %}<a href="{% url 'audit_log' %}">Audit log</a>{% else %}<span class="meta">your actions</span>{% endif %}</div>
     <div class="panel-body">
       {% if activity %}<ul class="feed">{% for a in activity %}
-        <li><span class="mark {{ a.tone }}" aria-hidden="true"></span><span class="what"><strong>{{ a.label }}</strong><span>{{ a.e.target }}{% if user.is_college_admin and a.e.actor %} · {{ a.e.actor.username }}{% endif %}</span></span><time datetime="{{ a.e.created_at|date:'c' }}">{{ a.e.created_at|date:"d M, H:i" }}</time></li>
+        <li><span class="mark {{ a.tone }}" aria-hidden="true"></span><span class="what"><strong>{{ a.label }}</strong><span>{{ a.e.target }}{% if user.is_college_admin and a.e.actor and a.e.actor.username != a.e.target %} · {{ a.e.actor.username }}{% endif %}</span></span><time datetime="{{ a.e.created_at|date:'c' }}">{{ a.e.created_at|date:"d M, H:i" }}</time></li>
       {% endfor %}</ul>
       {% else %}<div class="empty compact">{% icon "audit" %}<strong>Nothing recorded yet</strong></div>{% endif %}
     </div>
@@ -76,7 +76,7 @@
         <span class="cluster"><a class="icon-button" href="?month={{ cal.prev }}" aria-label="Previous month">{% icon "chevron-left" %}</a><a class="icon-button" href="?month={{ cal.next }}" aria-label="Next month">{% icon "chevron-right" %}</a></span></div>
       <div class="mini-cal" role="grid" aria-label="{{ cal.first|date:'F Y' }}: {{ cal.count }} examination day{{ cal.count|pluralize }}">
         {% for d in "MTWTFSS" %}<span class="dow" aria-hidden="true">{{ d }}</span>{% endfor %}
-        {% for week in cal.weeks %}{% for d in week %}{% if d.day %}{% if d.exams %}<a class="day has-exam{% if d.today %} today{% endif %}" href="{% url 'exam_detail' d.exams.0.pk %}" title="{% for e in d.exams %}{{ e.title }} {{ e.starts_at|date:'H:i' }}{% if not forloop.last %}; {% endif %}{% endfor %}" aria-label="{{ d.day }}: {{ d.exams|length }} examination{{ d.exams|length|pluralize }}">{{ d.day }}</a>{% else %}<span class="day{% if d.today %} today{% endif %}">{{ d.day }}</span>{% endif %}{% else %}<span class="day empty" aria-hidden="true"></span>{% endif %}{% endfor %}{% endfor %}
+        {% for week in cal.weeks %}{% for d in week %}{% if d.day %}{% if d.exams %}<a class="day has-exam{% if d.today %} today{% endif %}" href="{% url 'exam_detail' d.exams.0.pk %}" title="{% for e in d.exams %}{{ e.title }} {{ e.starts_at|date:'H:i' }}{% if not forloop.last %}; {% endif %}{% endfor %}" aria-label="{{ d.day }}: {{ d.exams|length }} examination{{ d.exams|length|pluralize }}">{{ d.day }}</a>{% else %}<span class="day{% if d.today %} today{% endif %}">{{ d.day }}</span>{% endif %}{% else %}<span class="day blank" aria-hidden="true"></span>{% endif %}{% endfor %}{% endfor %}
       </div>
       <div class="next-up">{% if next_exam %}<span class="eyebrow">{% if next_exam.starts_at <= now %}In progress{% else %}Next examination{% endif %}</span><a href="{% url 'exam_detail' next_exam.pk %}"><strong>{{ next_exam.title }}</strong></a><span class="muted">{{ next_exam.starts_at|date:"D d M, H:i" }} IST · {{ next_exam.duration_minutes }} min</span>{% else %}<span class="muted">No examination is scheduled.</span>{% endif %}</div>
     </div>

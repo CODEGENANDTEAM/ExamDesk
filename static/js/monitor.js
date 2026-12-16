@@ -76,7 +76,7 @@
     var s = STATUS[row.status] || [row.status, "plain"];
     box.appendChild(pill(s[0], s[1]));
     if (row.final_warning) box.appendChild(pill("Final warning", "danger"));
-    if (row.warning_ack_at) box.appendChild(sub("acknowledged " + row.warning_ack_at + (row.warning_ack_late ? " (late)" : "")));
+    if (row.warning_ack_at && (PRE[row.status] || row.warning_ack_late)) box.appendChild(sub("acknowledged " + row.warning_ack_at + (row.warning_ack_late ? " (late)" : "")));
     if (row.recovered && row.status === "submitted") box.appendChild(sub("recovered once"));
     if (row.refusal) box.appendChild(sub("sign-in refused: " + row.refusal.replace(/_/g, " "), "danger"));
     if (row.silent) box.appendChild(sub("browser silent" + (row.last_seen ? " since " + new Date(row.last_seen).toLocaleTimeString("en-IN") : ""), "danger"));
@@ -90,7 +90,7 @@
     var seen = td("Last activity", "nowrap");
     seen.setAttribute("data-seen", "1");
     tr.appendChild(seen);
-    var v = td("Violations", "num");
+    var v = td("Violations");
     var vs = el("div", "stack-cell");
     vs.appendChild(row.violations ? pill(String(row.violations), row.violations > 1 ? "danger" : "warn") : el("span", "muted", "0"));
     if (row.latest_violation) vs.appendChild(sub(row.latest_violation.at + " " + row.latest_violation.kind));
@@ -113,14 +113,38 @@
     var live = !!ACTIVE[row.status];
     if (row.status === "locked") wrap.appendChild(button("Unlock", "unlock", row, "primary"));
     if (row.recovery) {
-      var rb = button(row.recovery.pending_until ? "New recovery code" : "Recovery code", "recovery", row);
-      if (!row.recovery.available) { rb.disabled = true; rb.setAttribute("data-tooltip", row.recovery.reason); }
+      var rb = button(row.recovery.pending_until ? "New code" : "Recovery code", "recovery", row);
+      if (!row.recovery.available) { rb.disabled = true; rb.title = row.recovery.reason; }
       wrap.appendChild(rb);
     }
-    if (live) wrap.appendChild(button("Extend", "extend", row));
-    if (live && !row.allow_move) wrap.appendChild(button("Allow move", "allow_move", row));
-    if (row.attestation && !row.allow_unverified && row.status !== "submitted" && row.status !== "absent") wrap.appendChild(button("Allow unverified PC", "allow_unverified", row));
-    if (live) wrap.appendChild(button("Force submit", "force_submit", row, "danger"));
+    // Less frequent actions live in a compact per-row menu.
+    var more = [];
+    if (live) more.push(["Extend time", "extend", ""]);
+    if (live && !row.allow_move) more.push(["Allow move to another PC", "allow_move", ""]);
+    if (row.attestation && !row.allow_unverified && row.status !== "submitted" && row.status !== "absent") more.push(["Allow unverified PC", "allow_unverified", ""]);
+    if (live) more.push(["Force submit", "force_submit", "danger"]);
+    if (more.length) {
+      var holder = el("div", "has-menu");
+      var mb = el("button", "btn sm", "Actions");
+      mb.type = "button";
+      mb.setAttribute("aria-haspopup", "true");
+      mb.setAttribute("aria-expanded", "false");
+      mb.setAttribute("data-row-menu", "");
+      mb.setAttribute("aria-label", "Actions for " + row.roll_no);
+      mb.appendChild(icon("chevron-down"));
+      var menu = el("div", "menu");
+      menu.hidden = true;
+      more.forEach(function (m) {
+        var item = el("button", "menu-item" + (m[2] ? " text-danger" : ""), m[0]);
+        item.type = "button";
+        item.setAttribute("data-action", m[1]);
+        item.setAttribute("data-student", row.student);
+        menu.appendChild(item);
+      });
+      holder.appendChild(mb);
+      holder.appendChild(menu);
+      wrap.appendChild(holder);
+    }
     act.appendChild(wrap);
     if (row.allow_move) act.appendChild(sub("move allowed"));
     if (row.recovery && row.recovery.available && row.recovery.pending_until) act.appendChild(sub("code valid until " + row.recovery.pending_until));
@@ -251,8 +275,34 @@
     allow_unverified: function (r) { return r.roll_no + " may write without lab-PC verification."; },
     force_submit: function (r) { return r.roll_no + " submitted."; }
   };
+  var openRowMenu = null;
+  function closeRowMenu(focus) {
+    if (!openRowMenu) return;
+    openRowMenu.menu.hidden = true;
+    openRowMenu.button.setAttribute("aria-expanded", "false");
+    if (focus) openRowMenu.button.focus();
+    openRowMenu = null;
+  }
+  document.addEventListener("click", function (e) { if (openRowMenu && !openRowMenu.menu.parentNode.contains(e.target)) closeRowMenu(false); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && openRowMenu) { e.preventDefault(); closeRowMenu(true); } });
   document.getElementById("rows").addEventListener("click", function (e) {
+    var toggle = e.target.closest("button[data-row-menu]");
+    if (toggle) {
+      var menu = toggle.nextElementSibling, wasOpen = openRowMenu && openRowMenu.menu === menu;
+      closeRowMenu(false);
+      if (!wasOpen) {
+        menu.hidden = false;
+        toggle.setAttribute("aria-expanded", "true");
+        openRowMenu = { menu: menu, button: toggle };
+        menu.classList.remove("up");
+        var wrapBox = toggle.closest(".table-wrap").getBoundingClientRect();
+        if (menu.getBoundingClientRect().bottom > wrapBox.bottom - 4 && toggle.getBoundingClientRect().top - wrapBox.top > menu.offsetHeight) menu.classList.add("up");
+        var first = menu.querySelector("button"); if (first) first.focus();
+      }
+      return;
+    }
     var b = e.target.closest("button[data-action]");
+    if (b) closeRowMenu(false);
     if (!b || b.disabled) return;
     var action = b.getAttribute("data-action"), id = b.getAttribute("data-student"), row = rows[id];
     var who = row.roll_no + " · " + row.name;

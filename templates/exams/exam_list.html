@@ -15,10 +15,9 @@
   <span class="count">{{ page.paginator.count }} examination{{ page.paginator.count|pluralize }}</span>
 </form>
 <div class="table-wrap"><table class="table responsive">
-  <thead><tr><th>Examination</th><th>Classes</th><th>Window (IST)</th><th class="num">Questions</th><th class="num">Marks</th><th>Status</th><th>Code</th><th class="num">Submitted</th><th><span class="sr-only">Actions</span></th></tr></thead>
+  <thead><tr><th>Examination</th><th>Window (IST)</th><th class="num">Questions</th><th class="num">Marks</th><th>Status</th><th>Code</th><th class="num">Submitted</th><th><span class="sr-only">Actions</span></th></tr></thead>
   <tbody>{% for r in page %}{% with e=r.e phase=r.phase %}<tr>
-    <td data-label="Examination"><a class="row-link" href="{% url 'exam_detail' e.pk %}">{{ e.title }}</a><span class="sub">{{ e.subject|default:"No subject" }}{% if e.created_by %} · {{ e.created_by.username }}{% endif %}</span></td>
-    <td data-label="Classes">{% for c in e.classes.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</td>
+    <td data-label="Examination"><a class="row-link" href="{% url 'exam_detail' e.pk %}">{{ e.title }}</a><span class="sub">{{ e.subject|default:"No subject" }} · {% for c in e.classes.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span></td>
     <td data-label="Window" class="nowrap">{{ e.starts_at|date:"d M Y" }}<span class="sub">{{ e.starts_at|date:"H:i" }} – {{ e.ends_at|date:"H:i" }} · {{ e.duration_minutes }} min</span></td>
     <td data-label="Questions" class="num">{{ e.num_questions }}</td>
     <td data-label="Marks" class="num">{{ e.total_marks }}</td>
@@ -26,7 +25,7 @@
     <td data-label="Code">{% if e.code %}<span class="code-chip">{{ e.code }}</span>{% else %}<span class="muted">–</span>{% endif %}</td>
     <td data-label="Submitted" class="num">{% if e.status != "draft" %}{{ e.n_submitted }} / {{ e.n_attempts }}{% else %}–{% endif %}</td>
     <td class="actions"><div class="cluster">{% if phase == "draft" %}<a class="btn sm" href="{% url 'exam_detail' e.pk %}">Open draft</a>{% elif phase == "live" %}<a class="btn sm primary" href="{% url 'exam_monitor' e.pk %}">Monitor</a>{% else %}<a class="btn sm" href="{% url 'exam_results' e.pk %}">Results</a>{% endif %}</div></td>
-  </tr>{% endwith %}{% empty %}<tr><td colspan="9"><div class="empty">{% icon "exam" %}<strong>{% if q or subject %}No examination matches{% elif view == "live" %}No examination is running now{% elif view == "past" %}No past examinations yet{% else %}No examinations yet{% endif %}</strong><p>{% if q or subject %}Try another search or clear the filters.{% else %}Add questions to the bank, then create an examination and publish it.{% endif %}</p><div class="cluster"><a class="btn sm primary" href="{% url 'exam_new' %}">New examination</a></div></div></td></tr>{% endfor %}</tbody>
+  </tr>{% endwith %}{% empty %}<tr><td colspan="8"><div class="empty">{% icon "exam" %}<strong>{% if q or subject %}No examination matches{% elif view == "live" %}No examination is running now{% elif view == "past" %}No past examinations yet{% else %}No examinations yet{% endif %}</strong><p>{% if q or subject %}Try another search or clear the filters.{% else %}Add questions to the bank, then create an examination and publish it.{% endif %}</p><div class="cluster"><a class="btn sm primary" href="{% url 'exam_new' %}">New examination</a></div></div></td></tr>{% endfor %}</tbody>
 </table></div>
 {% include "_pager.html" %}
 {% endblock %}

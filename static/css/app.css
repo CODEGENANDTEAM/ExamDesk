@@ -603,7 +603,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: var(--fs-table)
 .mini-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; font-size: 12.5px; }
 .mini-cal .dow { color: var(--text-muted); font-size: 11px; padding-bottom: 4px; }
 .mini-cal .day { display: grid; place-items: center; height: 30px; border-radius: var(--radius-sm); font-variant-numeric: tabular-nums; color: var(--text); text-decoration: none; }
-.mini-cal .day.empty { visibility: hidden; }
+.mini-cal .day.blank { visibility: hidden; }
 .mini-cal .day.today { box-shadow: inset 0 0 0 1px var(--line-strong); font-weight: 600; }
 .mini-cal .day.has-exam { background: var(--primary); color: var(--on-primary); font-weight: 600; }
 .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
@@ -1013,3 +1013,21 @@ input.input-sm { min-height: var(--control-sm); padding: 4px 10px; font-size: 13
 .field > .select, .field > .datefield, .field > .stepper { width: 100%; }
 .toolbar .select, .toolbar .datefield { min-width: 180px; }
 .panel-body.stack > .switch-row:last-of-type { border-bottom: 0; }
+table.monitor td:first-child { min-width: 150px; white-space: nowrap; }
+table.monitor .stack-cell .sub { white-space: normal; max-width: 220px; }
+table.monitor .row-actions { flex-wrap: nowrap; align-items: center; }
+table.monitor .menu { min-width: 220px; }
+table.monitor .menu-item { white-space: nowrap; }
+.menu-item.text-danger { color: var(--danger); }
+table.monitor .btn .icon { width: 14px; height: 14px; }
+.menu.up { top: auto; bottom: calc(100% + 6px); }
+.table-wrap { position: relative; }
+.audit-event { min-width: 260px; }
+.audit-sentence { display: block; margin-top: 4px; font-size: 13.5px; }
+.audit-outcome { min-width: 220px; font-size: 13.5px; }
+.row-details { margin-top: 6px; }
+.row-details summary { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--link); cursor: pointer; list-style: none; }
+.row-details summary::-webkit-details-marker { display: none; }
+.row-details summary::before { content: ""; width: 0; height: 0; border: 4px solid transparent; border-left-color: currentColor; transition: transform var(--fast) var(--ease); }
+.row-details[open] summary::before { transform: rotate(90deg) translateX(2px); }
+.row-details .kv { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); gap: 4px 14px; }

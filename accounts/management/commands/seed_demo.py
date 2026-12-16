@@ -1,5 +1,6 @@
 """Local development data: one college, an admin, a faculty member, two classes,
-40 students and 60 questions across 4 topics, plus a draft exam.
+40 students and 60 questions across 4 topics (one subject each, in a
+Computer Science department), plus a draft exam.
 
     python manage.py seed_demo --password 'choose-a-dev-password'
 """
@@ -8,7 +9,7 @@ from datetime import timedelta
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from academics.models import ClassGroup, Option, Question, Student, Topic
+from academics.models import ClassGroup, Department, Option, Question, Student, Subject, Topic
 from accounts.models import College, Role, User
 from exams.models import Exam
 
@@ -28,7 +29,9 @@ class Command(BaseCommand):
             user.set_password(password)
             user.save()
         faculty = User.objects.get(username="demo_faculty")
+        dept, _ = Department.objects.get_or_create(college=college, name="Computer Science", defaults={"code": "CS"})
         classes = [ClassGroup.objects.get_or_create(college=college, name=n)[0] for n in ("BSc CS 2A", "BSc CS 2B")]
+        ClassGroup.objects.filter(pk__in=[c.pk for c in classes], department__isnull=True).update(department=dept)
         for i in range(1, 41):
             Student.objects.get_or_create(
                 college=college, roll_no=f"CS2{i:03d}",
@@ -43,6 +46,10 @@ class Command(BaseCommand):
                     for k in range(4):
                         Option.objects.create(question=q, text=f"Option {k + 1} for {topic.name} Q{n}", is_correct=(k == correct), position=k)
                     q.topics.add(topic)
+        codes = {"Python": "CS-201", "Data structures": "CS-202", "Networks": "CS-203", "DBMS": "CS-204"}
+        for topic in topics:
+            subject, _ = Subject.objects.get_or_create(college=college, name=topic.name, defaults={"code": codes.get(topic.name, ""), "department": dept})
+            Question.objects.filter(college=college, topics=topic, subject__isnull=True).update(subject=subject)
         now = timezone.now()
         exam, created = Exam.objects.get_or_create(
             college=college, title="Demo mid-term",

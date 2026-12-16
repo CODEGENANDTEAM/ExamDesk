@@ -42,7 +42,7 @@
         <tbody>{% for h in history %}<tr>
           <td data-label="Examination"><strong>{{ h.a.exam.title }}</strong><span class="sub">{{ h.a.exam.subject|default:"" }}</span></td>
           <td data-label="Date" class="nowrap">{{ h.a.started_at|date:"d M Y" }}</td>
-          <td data-label="Submitted">{% if h.a.submitted_at %}{{ h.a.submitted_at|date:"d M, h:i A" }}<span class="sub">{{ h.a.get_submit_reason_display }}</span>{% else %}<span class="muted">Not submitted</span>{% endif %}</td>
+          <td data-label="Submitted">{% if h.a.submitted_at %}{{ h.a.submitted_at|date:"d M, h:i A" }}<span class="sub">{{ h.a.get_submit_reason_display }}</span>{% else %}<span class="muted">{{ h.a.get_status_display }}</span>{% endif %}</td>
           <td data-label="Result" class="num">{% if h.visible %}<a href="{% url 'exam_past_result' h.a.pk %}">{{ h.a.marks }} / {{ h.a.total_marks }}</a>{% else %}<span class="status muted">Not released</span>{% endif %}</td>
         </tr>{% endfor %}</tbody></table></div>
       {% else %}<div class="empty compact">{% icon "history" %}<strong>No earlier examinations</strong><p>Your past examinations in this college will appear here.</p></div>{% endif %}

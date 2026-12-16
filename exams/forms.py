@@ -48,6 +48,7 @@ class ExamForm(forms.ModelForm):
         self.fields["classes"].queryset = permissions.permitted_classes(user, college).order_by("name").distinct() if user else ClassGroup.objects.filter(college=college)
         self.fields["subject"].queryset = permissions.permitted_subjects(user, college).order_by("name").distinct() if user else Subject.objects.filter(college=college)
         self.fields["subject"].required = False
+        self.fields["subject"].empty_label = "No subject (whole bank)"
         self.fields["marks_per_question"].required = False
         self.fields["marks_per_question"].initial = 1
         self.fields["topics"].queryset = Topic.objects.filter(college=college)
