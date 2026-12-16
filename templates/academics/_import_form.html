@@ -1,0 +1,5 @@
+<form method="post" enctype="multipart/form-data" class="form card">{% csrf_token %}
+  {% include "_form.html" %}
+  <input type="hidden" name="action" value="preview">
+  <button class="btn primary" type="submit">Preview import</button>
+</form>

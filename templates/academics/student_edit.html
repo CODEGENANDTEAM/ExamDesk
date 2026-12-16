@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Student{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{% if student %}{{ student.roll_no }}{% else %}Add student{% endif %}</h1></div>
+<form method="post" class="form">{% csrf_token %}{% include "_form.html" %}
+  <div class="row"><button class="btn primary" type="submit">Save</button><a class="btn" href="{% url 'student_list' %}">Cancel</a></div>
+</form>
+{% endblock %}

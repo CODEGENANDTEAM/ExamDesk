@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% load static %}
+{% block title %}Monitor · {{ exam.title }}{% endblock %}
+{% block page_class %}wide{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow">Live monitor · code <span class="mono">{{ exam.code }}</span></div><h1>{{ exam.title }}</h1></div>
+  <div class="row"><a class="btn" href="{% url 'exam_projector' exam.pk %}">Projector</a><a class="btn" href="{% url 'exam_results' exam.pk %}">Results</a></div></div>
+<div id="monitor" data-exam="{{ exam.pk }}" data-data-url="{% url 'monitor_data' exam.pk %}" data-action-url="/staff/exams/{{ exam.pk }}/students/0/action/" data-detail-url="/staff/exams/{{ exam.pk }}/students/0/" data-ws="/ws/monitor/{{ exam.pk }}/">
+  <div class="alerts" id="alerts" aria-live="assertive"></div>
+  <div class="monitor-bar">
+    <span><span class="live-dot" id="live-dot"></span><span id="live-text">connecting…</span></span>
+    <span id="counts" class="muted"></span>
+    <span class="spacer"></span>
+    <div class="filters" id="filters">
+      <button class="btn small on" data-filter="all">All</button>
+      <button class="btn small" data-filter="locked">Locked</button>
+      <button class="btn small" data-filter="in_progress">Writing</button>
+      <button class="btn small" data-filter="not_started">Not started</button>
+      <button class="btn small" data-filter="submitted">Submitted</button>
+    </div>
+  </div>
+  <div class="table-wrap"><table class="monitor">
+    <thead><tr><th>Roll no</th><th>Name</th><th>Status</th><th class="num">Answered</th><th class="num">Time left</th><th class="num">Violations</th><th>Latest</th><th>PC</th><th>Actions</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="9" class="muted">Loading…</td></tr></tbody>
+  </table></div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/monitor.js' %}"></script>{% endblock %}

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ group.name }}{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{{ group.name }}</h1></div>
+<form method="post" class="form">{% csrf_token %}{% include "_form.html" %}
+  <div class="row"><button class="btn primary" type="submit">Save</button><a class="btn" href="{% url 'class_list' %}">Cancel</a></div>
+</form>
+<form method="post" class="section" data-confirm="Delete this class? Students stay, without a class.">{% csrf_token %}<input type="hidden" name="delete" value="1"><button class="btn danger" type="submit">Delete class</button></form>
+{% endblock %}

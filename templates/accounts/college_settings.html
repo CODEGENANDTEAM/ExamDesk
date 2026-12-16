@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}College settings{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow">{{ college.name }}</div><h1>College settings</h1></div></div>
+<div class="grid-2">
+  <form method="post" class="form">{% csrf_token %}
+    {% include "_form.html" %}
+    <button class="btn primary" type="submit">Save settings</button>
+  </form>
+  <div class="stack small">
+    <div class="notice"><strong>Allowed networks.</strong> When set, exam sign-in and every exam request must come from these ranges (the address Caddy sees). Leave empty to allow any network.</div>
+    <div class="notice"><strong>Trusted AxonDesk tenants.</strong> When set, a student can only sign in on a lab PC whose AxonDesk agent proves it belongs to one of these tenants, and the PC is re-checked every 60 seconds.</div>
+    <div class="notice warning"><strong>Violation policy.</strong> Only a college admin can change this. The default locks the exam on the first violation and submits it on the second. The alternative locks on the first and second and submits on the third. A final submit cannot be undone.</div>
+  </div>
+</div>
+{% endblock %}

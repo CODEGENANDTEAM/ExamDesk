@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Import students{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow">{{ college.name }}</div><h1>Import students</h1></div></div>
+{% if preview %}
+  <div class="notice{% if preview.invalid %} warning{% else %} success{% endif %}">{{ preview.source }}: {{ preview.valid }} row{{ preview.valid|pluralize }} ready, {{ preview.invalid }} with errors (skipped). Nothing is saved until you confirm.</div>
+  <div class="table-wrap section"><table>
+    <thead><tr><th>Row</th><th>Roll no</th><th>Name</th><th>Class</th><th>Student ID</th><th>Will</th><th>Problems</th></tr></thead>
+    <tbody>{% for r in preview.rows %}<tr{% if r.errors %} class="bad"{% endif %}><td class="num">{{ r.row }}</td><td class="mono">{{ r.roll_no }}</td><td>{{ r.name }}</td><td>{{ r.class }}</td><td>{% if r.student_id %}set{% endif %}</td><td>{% if r.errors %}skip{% else %}{{ r.action }}{% endif %}</td><td class="small">{{ r.errors|join:"; " }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <form method="post" class="row section">{% csrf_token %}<input type="hidden" name="action" value="commit">
+    <button class="btn primary" type="submit"{% if not preview.valid %} disabled{% endif %}>Import {{ preview.valid }} student{{ preview.valid|pluralize }}</button>
+    <a class="btn" href="{% url 'student_import' %}">Start over</a></form>
+{% else %}
+<div class="grid-2">
+  {% include "academics/_import_form.html" %}
+  <div class="stack small">
+    <div class="notice">The first row must be a header. Columns: <code>roll_no</code> and <code>name</code> (required), <code>class</code> (or <code>batch</code>), <code>student_id</code> (optional, college-issued: when set, the student must type it to sign in).</div>
+    <div class="notice">Google Sheets: share as <em>Anyone with the link can view</em> and paste the link. The first tab is read unless the link points to another tab.</div>
+    <div class="notice">Existing roll numbers are updated; new classes are created.</div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

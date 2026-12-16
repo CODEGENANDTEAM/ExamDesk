@@ -420,8 +420,13 @@ def monitor_rows(exam: Exam) -> list[dict]:
     return rows
 
 
-def row_for(exam, student, attempt, *, latest=None, override=None, refusal=None, now=None, answered=None) -> dict:
+_UNSET = object()
+
+
+def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSET, now=None, answered=None) -> dict:
     now = now or timezone.now()
+    if refusal is _UNSET:
+        refusal = SignInLog.objects.filter(exam=exam, student=student, accepted=False).order_by("-created_at").first()
     college = exam.college
     if attempt is None:
         status = "absent" if exam.has_ended else "not_started"

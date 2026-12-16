@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Audit log{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow">{{ college.name }}</div><h1>Audit log</h1></div></div>
+<div class="table-wrap"><table>
+  <thead><tr><th>When (IST)</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th><th>IP</th></tr></thead>
+  <tbody>
+  {% for e in page %}
+    <tr><td class="mono">{{ e.created_at|date:"d M Y H:i:s" }}</td><td>{{ e.actor.username|default:"-" }}</td><td class="mono">{{ e.action }}</td><td>{{ e.target }}</td><td class="mono small">{{ e.detail }}</td><td class="mono">{{ e.ip|default:"" }}</td></tr>
+  {% empty %}<tr><td colspan="6" class="muted">Nothing recorded yet.</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% include "_pager.html" %}
+{% endblock %}

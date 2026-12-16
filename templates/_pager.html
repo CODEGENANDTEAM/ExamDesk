@@ -1,0 +1,5 @@
+{% if page.has_other_pages %}<div class="row section small">
+  {% if page.has_previous %}<a class="btn small" href="?{% if selected %}{{ filter_name|default:'class' }}={{ selected }}&{% endif %}page={{ page.previous_page_number }}">Previous</a>{% endif %}
+  <span class="muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a class="btn small" href="?{% if selected %}{{ filter_name|default:'class' }}={{ selected }}&{% endif %}page={{ page.next_page_number }}">Next</a>{% endif %}
+</div>{% endif %}

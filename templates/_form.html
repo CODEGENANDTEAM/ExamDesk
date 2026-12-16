@@ -1,0 +1,11 @@
+{% if form.non_field_errors %}<div class="notice error">{% for e in form.non_field_errors %}{{ e }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</div>{% endif %}
+{% for field in form %}{% if not field.is_hidden %}
+<div class="field">
+  {% if field.widget_type == 'checkboxselectmultiple' %}<span class="label">{{ field.label }}</span><div class="checks">{% for c in field %}<label>{{ c.tag }} {{ c.choice_label }}</label>{% empty %}<span class="muted small">None yet.</span>{% endfor %}</div>
+  {% elif field.widget_type == 'radioselect' %}<span class="label">{{ field.label }}</span><div class="radios">{% for c in field %}<label>{{ c.tag }} {{ c.choice_label }}</label>{% endfor %}</div>
+  {% elif field.widget_type == 'checkbox' %}<label>{{ field }} {{ field.label }}</label>
+  {% else %}{{ field.label_tag }}{{ field }}{% endif %}
+  {% if field.help_text %}<span class="help">{{ field.help_text }}</span>{% endif %}
+  {{ field.errors }}
+</div>
+{% else %}{{ field }}{% endif %}{% endfor %}

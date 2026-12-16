@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Faculty{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow">{{ college.name }}</div><h1>Faculty and admins</h1></div></div>
+<div class="grid-2">
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+      {% for u in staff %}
+        <tr><td class="mono">{{ u.username }}</td><td>{{ u.get_full_name }}</td><td>{{ u.get_role_display }}</td>
+          <td>{% if u.is_active %}<span class="pill submitted">active</span>{% else %}<span class="pill">inactive</span>{% endif %}</td>
+          <td class="row">
+            <a class="btn small" href="{% url 'staff_password' u.pk %}">Password</a>
+            {% if u != user %}<form method="post" action="{% url 'staff_toggle' u.pk %}" class="inline-form">{% csrf_token %}<button class="btn small" type="submit">{% if u.is_active %}Deactivate{% else %}Activate{% endif %}</button></form>{% endif %}
+          </td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <form method="post" class="form card">{% csrf_token %}
+    <h2>Add an account</h2>
+    {% include "_form.html" %}
+    <button class="btn primary" type="submit">Create account</button>
+  </form>
+</div>
+{% endblock %}

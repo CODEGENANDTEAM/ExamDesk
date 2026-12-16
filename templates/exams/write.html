@@ -1,0 +1,65 @@
+{% extends "base.html" %}{% load static %}
+{% block title %}{{ exam.title }}{% endblock %}
+{% block body_class %}exam{% endblock %}
+{% block shell %}
+<div class="exam-shell" id="exam"
+     data-roll="{{ student.roll_no }}" data-name="{{ student.name }}"
+     data-agent="{{ agent_url }}" data-attest-interval="{{ attest_interval }}">
+  <header class="exam-top">
+    <span class="brand" aria-hidden="true"></span>
+    <div class="title">{{ exam.title }}</div>
+    <div class="save-state" id="save-state">All answers saved</div>
+    <div class="timer" id="timer" title="Time left">--:--</div>
+    <button class="btn" id="submit-btn" type="button">Submit exam</button>
+  </header>
+  <div class="exam-body">
+    <aside class="navigator">
+      <div class="eyebrow">Questions</div>
+      <div class="grid" id="nav"></div>
+      <div class="legend"><span>Blue: answered</span><span id="answered-count"></span></div>
+      <div class="legend"><span>{{ student.roll_no }}</span><span>{{ student.name }}</span></div>
+    </aside>
+    <section class="qpane" id="qpane">
+      <div class="watermark" id="watermark"></div>
+      <div class="qhead"><span class="qnum" id="qnum"></span><span class="muted small">1 mark</span></div>
+      <canvas class="qcanvas" id="qtext" aria-label="Question"></canvas>
+      <div class="options" id="options"></div>
+      <div class="qfoot">
+        <button class="btn" id="prev-btn" type="button">Previous</button>
+        <button class="btn" id="clear-btn" type="button">Clear answer</button>
+        <span class="spacer"></span>
+        <button class="btn primary" id="next-btn" type="button">Next</button>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="overlay" id="ov-start">
+  <div class="eyebrow">{{ student.roll_no }} · {{ student.name }}</div>
+  <h1>{{ exam.title }}</h1>
+  <p>The exam runs in full screen. Switching tabs or windows, leaving full screen, copying, printing, opening developer tools, reloading the page or using a second monitor is recorded and locks your exam{% if exam.college.violation_policy == 'lock_then_submit' %}; a second violation submits it{% else %}; a third violation submits it{% endif %}. Answers save automatically.</p>
+  <div><button class="btn primary big" id="start-btn" type="button">Enter full screen and start</button></div>
+  <p class="count" id="start-msg"></p>
+</div>
+<div class="overlay" id="ov-fullscreen" hidden>
+  <h1>Return to full screen</h1>
+  <p>Your exam is hidden until you return to full screen.</p>
+  <div><button class="btn primary big" id="refs-btn" type="button">Return to full screen</button></div>
+</div>
+<div class="overlay locked" id="ov-locked" hidden>
+  <h1>Exam locked</h1>
+  <p id="locked-reason">A violation was recorded. Raise your hand; only your invigilator can unlock the exam. Your answers so far are saved.</p>
+  <p class="count" id="locked-count"></p>
+</div>
+<div class="overlay" id="ov-done" hidden>
+  <h1>Exam submitted</h1>
+  <p id="done-reason">Your answers have been recorded. You may leave the lab when your invigilator says so.</p>
+  <div><a class="btn" href="{% url 'exam_done' %}">Continue</a></div>
+</div>
+<div class="overlay" id="ov-error" hidden>
+  <h1>Signed out</h1>
+  <p id="error-text">This browser is no longer signed in to the exam.</p>
+  <div><a class="btn" href="{% url 'exam_signin' %}">Back to sign-in</a></div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/exam.js' %}"></script>{% endblock %}

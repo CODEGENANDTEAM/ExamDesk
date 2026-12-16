@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Result{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow">{{ attempt.student.roll_no }} · {{ attempt.student.name }}</div><h1>{{ attempt.exam.title }}</h1></div>
+  <form method="post" action="{% url 'exam_signout' %}">{% csrf_token %}<button class="btn" type="submit">Sign out</button></form></div>
+<div class="figures"><div class="figure"><div class="value">{{ attempt.score }} / {{ attempt.total }}</div><div class="label">score</div></div>
+  <div class="figure"><div class="value">{{ attempt.get_submit_reason_display }}</div><div class="label">submitted {{ attempt.submitted_at|date:"d M H:i" }}</div></div></div>
+<div class="section">{% for item in items %}
+  <div class="review-item"><div class="small muted">Q{{ item.position }} · {% if item.is_correct %}correct{% else %}incorrect{% endif %}</div><div class="qtext">{{ item.text }}</div>
+    <ol type="A">{% for o in item.options %}<li class="{% if o.correct %}correct{% elif o.chosen %}wrong{% endif %}">{{ o.text }}{% if o.chosen %} (your answer){% endif %}</li>{% endfor %}</ol></div>
+{% endfor %}</div>
+{% endblock %}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Welcome{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="eyebrow">Secure MCQ examinations for college labs</div>
+  <h1>One student, one paper, one PC.</h1>
+  <p>Every student gets their own randomly drawn questions in their own order. Answers save as they are chosen, the clock runs on the server, and invigilators see every desk live.</p>
+  <div class="row">
+    <a class="btn primary big" href="{% url 'exam_signin' %}">I am a student: start my exam</a>
+    <a class="btn big" href="{% url 'login' %}">Faculty / admin sign in</a>
+  </div>
+</section>
+{% endblock %}

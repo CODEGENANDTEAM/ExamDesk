@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% load static %}
+{% block title %}Start exam{% endblock %}
+{% block content %}
+<div class="auth">
+  <div class="eyebrow">Students</div>
+  <h1>Start your exam</h1>
+  <noscript><div class="notice error">This exam needs JavaScript. Use the lab browser.</div></noscript>
+  <form id="signin" class="form card" data-api="{% url 'exam_api_signin' %}" data-attest-api="{% url 'exam_api_signin_attest' %}" data-agent="{{ agent_url }}" autocomplete="off">
+    <div class="field"><label for="code">Exam code</label><input id="code" name="code" type="text" class="code-input" maxlength="6" required autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="roll_no">Roll number</label><input id="roll_no" name="roll_no" type="text" maxlength="40" required autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="student_id">Student ID</label><input id="student_id" name="student_id" type="text" maxlength="60" autocomplete="off" spellcheck="false"><span class="help">Only if your college gave you one.</span></div>
+    <div id="signin-msg" class="notice" hidden></div>
+    <button class="btn primary big" type="submit" id="signin-btn">Sign in and start</button>
+  </form>
+  <p class="small muted section">Signing in marks your attendance. The exam opens in full screen; leaving full screen, switching windows or copying is recorded and locks your exam.</p>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/signin.js' %}"></script>{% endblock %}

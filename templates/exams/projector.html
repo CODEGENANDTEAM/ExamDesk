@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ exam.title }} code{% endblock %}
+{% block shell %}
+<main class="projector" data-fullscreen title="Click for full screen">
+  <div class="eyebrow">ExamDesk · exam code</div>
+  <div class="title">{{ exam.title }}</div>
+  <div class="code">{{ exam.code }}</div>
+  <div class="url">Open <strong>{{ request.get_host }}/exam/</strong> and sign in with your roll number and this code.</div>
+  <div class="muted">Window {{ exam.starts_at|date:"H:i" }} – {{ exam.ends_at|date:"H:i" }} IST · {{ exam.duration_minutes }} minutes</div>
+</main>
+{% endblock %}

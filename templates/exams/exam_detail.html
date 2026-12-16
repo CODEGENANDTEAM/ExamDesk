@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{{ exam.title }}{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow"><span class="pill {{ exam.status }}">{{ exam.get_status_display }}</span>{% if exam.code %} · code <span class="mono">{{ exam.code }}</span>{% endif %}</div><h1>{{ exam.title }}</h1></div>
+  <div class="row">
+    {% if exam.status == 'draft' %}
+      <a class="btn" href="{% url 'exam_edit' exam.pk %}">Edit</a>
+      <form method="post" action="{% url 'exam_publish' exam.pk %}" class="inline-form" data-confirm="Publish now? The exam can no longer be edited and gets its sign-in code.">{% csrf_token %}<button class="btn primary" type="submit">Publish</button></form>
+    {% else %}
+      <a class="btn" href="{% url 'exam_projector' exam.pk %}">Projector code</a>
+      <a class="btn primary" href="{% url 'exam_monitor' exam.pk %}">Live monitor</a>
+      <a class="btn" href="{% url 'exam_results' exam.pk %}">Results</a>
+      {% if exam.status == 'published' %}<form method="post" action="{% url 'exam_close' exam.pk %}" class="inline-form" data-confirm="Close the exam now? Every unfinished attempt is submitted. This cannot be undone.">{% csrf_token %}<button class="btn danger" type="submit">Close now</button></form>{% endif %}
+    {% endif %}
+  </div>
+</div>
+<div class="figures">
+  <div class="figure"><div class="value">{{ exam.num_questions }}</div><div class="label">questions per student</div></div>
+  <div class="figure"><div class="value">{{ pool }}</div><div class="label">questions in pool</div></div>
+  <div class="figure"><div class="value">{{ exam.duration_minutes }}</div><div class="label">minutes</div></div>
+  <div class="figure"><div class="value">{{ eligible }}</div><div class="label">eligible students</div></div>
+  <div class="figure"><div class="value">{{ attempts }}</div><div class="label">signed in</div></div>
+  <div class="figure"><div class="value">{{ submitted }}</div><div class="label">submitted</div></div>
+</div>
+<div class="section grid-2 small">
+  <div class="stack">
+    <div><span class="muted">Opens</span> {{ exam.starts_at|date:"D d M Y, H:i" }} IST</div>
+    <div><span class="muted">Closes</span> {{ exam.ends_at|date:"D d M Y, H:i" }} IST</div>
+    <div><span class="muted">Classes</span> {% for c in exam.classes.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</div>
+    <div><span class="muted">Topics</span> {% for t in exam.topics.all %}{{ t.name }}{% if not forloop.last %}, {% endif %}{% empty %}whole bank{% endfor %}</div>
+  </div>
+  <div class="stack">
+    <div class="notice">Violation policy: <strong>{{ exam.college.get_violation_policy_display }}</strong> (set by the college admin).</div>
+    <div class="notice">{% if exam.college.requires_attestation %}Lab-PC verification through AxonDesk is <strong>on</strong>.{% else %}Lab-PC verification is off (no AxonDesk tenant configured).{% endif %} {% if exam.college.allowed_networks %}Network restricted to the college ranges.{% else %}No network restriction.{% endif %}</div>
+  </div>
+</div>
+{% endblock %}

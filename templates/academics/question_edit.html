@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Question{% endblock %}
+{% block content %}
+<div class="page-head"><h1>{% if question %}Edit question{% else %}Add question{% endif %}</h1></div>
+<form method="post" class="form">{% csrf_token %}
+  {% if form.non_field_errors %}<div class="notice error">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+  <div class="field">{{ form.text.label_tag }}{{ form.text }}{{ form.text.errors }}</div>
+  <div class="field"><span class="label">Options (4 to 6). Pick the one correct answer.</span>
+    {% for f in form.option_fields %}{% with forloop.counter as n %}
+      <div class="option-row">{% for c in form.correct %}{% if forloop.counter == n %}{{ c.tag }}{% endif %}{% endfor %}{{ f }}</div>{{ f.errors }}
+    {% endwith %}{% endfor %}
+    {{ form.correct.errors }}
+  </div>
+  <div class="field"><span class="label">Topics</span><div class="checks">{% for c in form.topics %}<label>{{ c.tag }} {{ c.choice_label }}</label>{% empty %}<span class="muted small">No topics yet.</span>{% endfor %}</div></div>
+  <div class="field">{{ form.new_topics.label_tag }}{{ form.new_topics }}<span class="help">{{ form.new_topics.help_text }}</span></div>
+  <p class="small muted">Each question is worth 1 mark.{% if question %} If students already answered this question, saving creates a new version and retires the old one.{% endif %}</p>
+  <div class="row"><button class="btn primary" type="submit">Save question</button><a class="btn" href="{% url 'question_list' %}">Cancel</a></div>
+</form>
+{% endblock %}
