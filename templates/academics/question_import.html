@@ -4,6 +4,9 @@
 <div class="page-head"><div><div class="eyebrow">{{ college.name }}</div><h1>Import questions</h1></div></div>
 {% if preview %}
   <div class="notice{% if preview.invalid %} warning{% else %} success{% endif %}">{{ preview.source }}: {{ preview.valid }} question{{ preview.valid|pluralize }} ready, {{ preview.invalid }} with errors (skipped). Nothing is saved until you confirm.</div>
+  <form method="post" class="row section import-actions">{% csrf_token %}<input type="hidden" name="action" value="commit">
+    <button class="btn primary" type="submit"{% if not preview.valid %} disabled{% endif %}>Import {{ preview.valid }} question{{ preview.valid|pluralize }}</button>
+    <a class="btn" href="{% url 'question_import' %}">Start over</a></form>
   <div class="section">{% for r in preview.rows %}
     <div class="review-item{% if r.errors %} bad{% endif %}"><div class="small muted">Row {{ r.row }}{% if r.errors %} · <span class="errorlist">{{ r.errors|join:"; " }}</span>{% endif %}</div>
       <strong class="qtext">{{ r.text }}</strong>
