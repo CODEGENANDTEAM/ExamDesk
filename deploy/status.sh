@@ -2,7 +2,7 @@
 # Show whether ExamDesk is up, and recent logs.
 #
 #   ./deploy/status.sh            # services, health, last backup
-#   ./deploy/status.sh logs web   # follow one service's logs (web|scheduler|postgres|redis)
+#   ./deploy/status.sh logs web   # follow one service's logs (web|scheduler|uploaddesk-worker|postgres|redis)
 
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -24,6 +24,13 @@ if [ -n "$domain" ] && curl -fsS --max-time 10 "https://$domain/healthz/live/" >
   ok "https://$domain answers"
 elif [ -n "$domain" ]; then
   warn "https://$domain does not answer (DNS, Caddy, or certificate)"
+fi
+
+up_domain="$(env_get UPLOADDESK_DOMAIN)"
+if [ -n "$up_domain" ] && curl -fsS --max-time 10 "https://$up_domain/healthz/live/" >/dev/null 2>&1; then
+  ok "https://$up_domain (UploadDesk) answers"
+elif [ -n "$up_domain" ]; then
+  warn "https://$up_domain (UploadDesk) does not answer (DNS, Caddy, or certificate)"
 fi
 
 info "Last backup"

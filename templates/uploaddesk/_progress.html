@@ -1,0 +1,5 @@
+{% load ui %}<div class="check-progress" data-check-progress="{% url 'upload_progress' a.pk %}" data-busy="{% if progress.busy %}1{% else %}0{% endif %}"{% if reload_when_done %} data-reload-when-done="1"{% endif %} role="status" aria-live="polite">
+  <strong data-progress-text>{% if progress.busy %}{% if progress.running %}Checking: {{ progress.percent }}%{% else %}Waiting for the checker{% endif %}{% else %}Copy check up to date{% endif %}</strong>
+  <progress max="{{ progress.total|default:1 }}" value="{{ progress.done }}"{% if not progress.busy %} hidden{% endif %}></progress>
+  <span class="meta" data-progress-meta>{% if progress.last %}Last check {{ progress.last.finished }}: {% if progress.last.status == "failed" %}failed. {% endif %}{{ progress.last.message }}{% endif %}</span>
+</div>

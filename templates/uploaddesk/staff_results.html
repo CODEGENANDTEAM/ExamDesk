@@ -1,0 +1,31 @@
+{% extends "staff_base.html" %}{% load static ui %}
+{% block title %}Results · {{ a.title }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="titles">
+    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{% url 'upload_list' %}">Submissions</a><span class="sep">/</span><a href="{% url 'upload_detail' a.pk %}">{{ a.title }}</a><span class="sep">/</span><span>Results</span></nav>
+    <h1>Copy check</h1>
+    <p class="t-subtitle">Flagged pairs, highest first. Content only: file names and document details are never compared. Starter files and content common to many submissions are ignored.</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'upload_results_csv' a.pk %}">{% icon "download" %}Download CSV</a>
+    <form method="post" action="{% url 'upload_recheck' a.pk %}" class="inline-form">{% csrf_token %}<input type="hidden" name="next" value="results"><button class="btn" type="submit">Check again</button></form>
+  </div>
+</div>
+{% with reload_when_done=1 %}{% include "uploaddesk/_progress.html" %}{% endwith %}
+<nav class="tabs section-sm" aria-label="Review state"><a class="tab" href="?"{% if not review %} aria-current="page"{% endif %}>All</a>{% for key, label in reviews %}<a class="tab" href="?review={{ key }}"{% if review == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<div class="table-wrap"><table class="table responsive">
+  <thead><tr><th class="num">#</th><th>Student A</th><th>Student B</th><th class="num">Score</th><th>Why</th><th>Review</th><th><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>{% for m in rows %}<tr>
+    <td data-label="#" class="num">{{ forloop.counter }}</td>
+    <td data-label="Student A"><strong>{{ m.a.student.name }}</strong><span class="sub mono">{{ m.a.student.roll_no }} · v{{ m.a.version }} · {{ m.a.uploaded_at|date:"d M H:i" }}</span></td>
+    <td data-label="Student B"><strong>{{ m.b.student.name }}</strong><span class="sub mono">{{ m.b.student.roll_no }} · v{{ m.b.version }} · {{ m.b.uploaded_at|date:"d M H:i" }}{% if m.b.assignment_id != a.pk %} · earlier batch: {{ m.b.assignment.title }}{% endif %}</span></td>
+    <td data-label="Score" class="num"><span class="score {% if m.score >= 60 %}high{% else %}mid{% endif %}">{{ m.score|floatformat:0 }}%</span></td>
+    <td data-label="Why"><div class="tags">{% for r in m.reason_labels %}<span class="status {% if r == 'Exact copy' %}danger{% elif r == 'Reworded' %}warn{% else %}info{% endif %}">{{ r }}</span>{% endfor %}{% if not m.flagged %}<span class="status muted">No longer flagged</span>{% endif %}</div>
+      <span class="scores"><span>exact <b>{{ m.exact_score|floatformat:0 }}%</b></span><span>reworded <b>{{ m.reworded_score|floatformat:0 }}%</b></span>{% if a.contains_code %}<span>code <b>{{ m.code_score|floatformat:0 }}%</b></span>{% endif %}</span></td>
+    <td data-label="Review">{% if m.review == "confirmed" %}<span class="status danger">Confirmed copying</span>{% elif m.review == "false_positive" %}<span class="status ok">False positive</span>{% elif m.review == "reviewed" %}<span class="status info">Reviewed</span>{% else %}<span class="status muted">Not reviewed</span>{% endif %}{% if m.reviewed_by %}<span class="sub">{{ m.reviewed_by.username }}</span>{% endif %}</td>
+    <td class="actions"><a class="btn sm primary" href="{% url 'upload_pair' a.pk m.pk %}">Compare</a></td>
+  </tr>{% empty %}<tr><td colspan="7"><div class="empty">{% icon "check" %}<strong>{% if review %}No pair in this state{% elif n_subs < 2 %}Not enough submissions to compare yet{% else %}No pair reaches the thresholds{% endif %}</strong><p>{% if n_subs >= 2 and not review %}Lower a threshold in Edit if you expected matches, then check again.{% endif %}</p></div></td></tr>{% endfor %}</tbody>
+</table></div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/uploaddesk.js' %}"></script>{% endblock %}

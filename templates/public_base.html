@@ -4,7 +4,7 @@
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="student-shell">
   <header class="student-bar">
-    <a class="brand" href="{% url 'home' %}">ExamDesk</a>
+    {% url 'home' as home_url %}<a class="brand" href="{{ home_url|default:'/' }}">{% if request.uploaddesk %}UploadDesk{% else %}ExamDesk{% endif %}</a>
     {% block bar_right %}{% endblock %}
   </header>
   <main class="{% block main_class %}student-main{% endblock %}" id="main" tabindex="-1">

@@ -1,0 +1,61 @@
+{% extends "staff_base.html" %}{% load static ui %}
+{% block title %}{{ a.title }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="titles">
+    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{% url 'upload_list' %}">Submissions</a><span class="sep">/</span><span>{{ a.subject|default:"No subject" }}</span></nav>
+    <h1>{{ a.title }}</h1>
+    <div class="cluster">{% include "uploaddesk/_phase.html" %}{% if a.code %}<span class="code-chip" aria-label="Submission code">{{ a.code }}</span><span class="muted small">Students: {{ public_url }}</span>{% endif %}</div>
+  </div>
+  <div class="actions">
+    {% if can_edit %}<a class="btn" href="{% url 'upload_edit' a.pk %}">Edit</a>{% endif %}
+    {% if a.status == "draft" and can_edit %}<form method="post" action="{% url 'upload_publish' a.pk %}" class="inline-form" data-confirm="Publish this submission? Students can sign in with its code while the window is open." data-confirm-title="Publish submission" data-confirm-label="Publish">{% csrf_token %}<button class="btn primary" type="submit">Publish</button></form>{% endif %}
+    {% if a.status == "published" and can_edit %}<form method="post" action="{% url 'upload_close' a.pk %}" class="inline-form" data-confirm="Close submissions now? Students can no longer upload. A final check of every submission runs." data-confirm-title="Close submissions" data-confirm-label="Close now" data-confirm-danger>{% csrf_token %}<button class="btn danger" type="submit">Close now</button></form>{% endif %}
+    <a class="btn primary" href="{% url 'upload_results' a.pk %}">Results{% if flagged %} <span class="badge">{{ flagged }}</span>{% endif %}</a>
+  </div>
+</div>
+<dl class="facts">
+  <div><dt>Eligible students</dt><dd class="figure">{{ eligible }}</dd></div>
+  <div><dt>Received</dt><dd class="figure">{{ subs|length }}</dd></div>
+  <div><dt>Flagged pairs</dt><dd class="figure">{{ flagged }}</dd></div>
+  <div><dt>Need manual review</dt><dd class="figure">{{ needs_review }}</dd></div>
+  <div><dt>Replaced versions</dt><dd class="figure">{{ late_versions }}</dd></div>
+</dl>
+<div class="section-sm">{% include "uploaddesk/_progress.html" %}</div>
+<div class="grid-2 section-sm">
+  <section class="panel"><div class="panel-head"><h2>Window and rules</h2></div><div class="panel-body">
+    <dl class="kv">
+      <dt>Opens</dt><dd>{{ a.opens_at|date:"D d M Y, H:i" }} IST</dd>
+      <dt>Closes</dt><dd>{{ a.closes_at|date:"D d M Y, H:i" }} IST</dd>
+      <dt>Type</dt><dd>{{ a.get_kind_display }}{% if a.contains_code %} · code compared token by token{% endif %}</dd>
+      <dt>Classes</dt><dd>{% for c in a.classes.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</dd>
+      <dt>Files</dt><dd>{{ a.accepted_text }}{% if a.allow_resubmission %}; replace until close{% else %}; one upload{% endif %}</dd>
+      <dt>Thresholds</dt><dd>exact {{ a.exact_threshold }}% · reworded {{ a.reworded_threshold }}% (passages ≥ {{ a.passage_similarity }}% alike) · {% if a.contains_code %}code {{ a.code_threshold }}% · {% endif %}common content ≥ {{ a.common_share }}% ignored</dd>
+      <dt>Integrity</dt><dd>{% if a.check_axondesk %}AxonDesk bars{% if not a.college.requires_attestation %} (no AxonDesk tenant set for the college){% endif %}{% else %}AxonDesk not asked{% endif %}{% if a.refuse_examdesk_cheaters %}; ExamDesk auto-submits refused{% endif %}</dd>
+    </dl></div></section>
+  <section class="panel"><div class="panel-head"><h2>Starter and template files</h2><span class="meta">content never counted as copying</span></div><div class="panel-body stack">
+    {% if templates %}<ul class="check-list">{% for t in templates %}<li><span><a href="{% url 'upload_template_file' a.pk t.pk %}">{{ t.original_name }}</a> <span class="muted small">{{ t.kind|upper }} · {{ t.word_count }} words{% if t.needs_review %} · {{ t.get_text_status_display }}{% endif %}</span></span>{% if can_edit %}<form method="post" action="{% url 'upload_template_delete' a.pk t.pk %}" class="inline-form" data-confirm="Remove {{ t.original_name }}? Its content will count again in comparisons." data-confirm-title="Remove template" data-confirm-label="Remove" data-confirm-danger>{% csrf_token %}<button class="btn sm ghost" type="submit">Remove</button></form>{% endif %}</li>{% endfor %}</ul>
+    {% else %}<p class="muted small">No starter files. Add the question paper, a template or the code you gave students, so that it is not flagged.</p>{% endif %}
+    {% if can_edit %}<form method="post" action="{% url 'upload_template_add' a.pk %}" enctype="multipart/form-data" class="stack" novalidate>{% csrf_token %}
+      {% with field=template_form.file %}{% include "_field.html" %}{% endwith %}
+      <button class="btn" type="submit">{% icon "upload" %}Add file</button>
+    </form>{% endif %}
+  </div></section>
+</div>
+<section class="panel section-sm"><div class="panel-head"><h2>Received files</h2><span class="meta">latest version per student</span></div>
+  <div class="table-wrap"><table class="table dense responsive">
+    <thead><tr><th>Roll no</th><th>Name</th><th>Version</th><th>Received (IST)</th><th>File</th><th>Text</th><th>Check</th><th class="num">Highest match</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>{% for s in subs %}<tr>
+      <td data-label="Roll no" class="mono">{{ s.student.roll_no }}</td>
+      <td data-label="Name">{{ s.student.name }}<span class="sub">{{ s.student.class_group.name|default:"" }}</span></td>
+      <td data-label="Version">v{{ s.version }}</td>
+      <td data-label="Received" class="nowrap">{{ s.uploaded_at|date:"d M, H:i:s" }}</td>
+      <td data-label="File">{{ s.kind|upper }} · {{ s.size|filesizeformat }}<span class="note" title="SHA-256">{{ s.sha256|slice:":16" }}…</span></td>
+      <td data-label="Text">{% if s.needs_review %}<span class="status warn">{{ s.get_text_status_display }}</span>{% else %}{{ s.word_count }} words{% endif %}</td>
+      <td data-label="Check">{% if s.check_status == "done" %}<span class="status ok">Checked</span>{% elif s.check_status == "failed" %}<span class="status danger">Failed</span>{% else %}<span class="status muted">{{ s.get_check_status_display }}</span>{% endif %}</td>
+      <td data-label="Highest match" class="num">{% if s.flagged %}<span class="score {% if s.top_score >= 60 %}high{% else %}mid{% endif %}">{{ s.top_score|floatformat:0 }}%</span>{% else %}–{% endif %}</td>
+      <td class="actions"><a class="btn sm" href="{% url 'upload_submission_file' a.pk s.pk %}">{% icon "download" %}File</a></td>
+    </tr>{% empty %}<tr><td colspan="9"><div class="empty compact">{% icon "upload" %}<strong>No files received yet</strong></div></td></tr>{% endfor %}</tbody>
+  </table></div></section>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/uploaddesk.js' %}"></script>{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "staff_base.html" %}{% load ui %}
+{% block title %}Compare · {{ m.a.student.roll_no }} and {{ m.b.student.roll_no }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="titles">
+    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{% url 'upload_list' %}">Submissions</a><span class="sep">/</span><a href="{% url 'upload_detail' a.pk %}">{{ a.title }}</a><span class="sep">/</span><a href="{% url 'upload_results' a.pk %}">Results</a><span class="sep">/</span><span>Compare</span></nav>
+    <h1>{{ m.a.student.name }} and {{ m.b.student.name }}</h1>
+    <div class="cluster"><span class="score {% if m.score >= 60 %}high{% else %}mid{% endif %}">{{ m.score|floatformat:0 }}%</span>{% for r in m.reason_labels %}<span class="status {% if r == 'Exact copy' %}danger{% elif r == 'Reworded' %}warn{% else %}info{% endif %}">{{ r }}</span>{% endfor %}
+      <span class="scores"><span>exact <b>{{ m.exact_score|floatformat:1 }}%</b></span><span>reworded <b>{{ m.reworded_score|floatformat:1 }}%</b></span>{% if a.contains_code %}<span>code <b>{{ m.code_score|floatformat:1 }}%</b></span>{% endif %}</span></div>
+  </div>
+</div>
+<section class="panel"><div class="panel-head"><h2>Review</h2>{% if m.reviewed_by %}<span class="meta">{{ m.get_review_display }} by {{ m.reviewed_by.get_full_name|default:m.reviewed_by.username }}, {{ m.reviewed_at|date:"d M Y H:i" }}</span>{% endif %}</div><div class="panel-body">
+  <form method="post" action="{% url 'upload_pair_review' a.pk m.pk %}" class="review-form" novalidate>{% csrf_token %}
+    <div class="field"><label for="review">Outcome</label><div class="select" data-select><select id="review" name="review">{% for key, label in reviews %}<option value="{{ key }}"{% if m.review == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div></div>
+    <div class="field"><label for="note">Note</label><input id="note" name="note" type="text" maxlength="500" value="{{ m.note }}" placeholder="Why (kept in the audit log)" autocomplete="off"></div>
+    <button class="btn primary" type="submit">Save review</button>
+  </form>
+</div></section>
+<p class="legend section-sm"><span><mark class="m-exact">exact copy</mark></span><span><mark class="m-reworded">same content, reworded</mark></span>{% if a.contains_code %}<span><mark class="m-code">same code structure</mark></span>{% endif %}<span>Numbers pair a passage on the left with its match on the right.</span></p>
+<div class="doc-compare section-sm">
+  {% with sub=m.a segs=seg_a %}{% include "uploaddesk/_doc.html" %}{% endwith %}
+  {% with sub=m.b segs=seg_b %}{% include "uploaddesk/_doc.html" %}{% endwith %}
+</div>
+<section class="section"><h2 class="t-subheading">Matched passages ({{ passages|length }})</h2>
+  <div class="passage-list section-sm">{% for p in passages %}<div class="passage {{ p.kind }}" id="p{{ p.n }}">
+    <div class="passage-head"><span class="mono">#{{ p.n }}</span><span class="status {% if p.kind == 'exact' %}danger{% elif p.kind == 'reworded' %}warn{% else %}info{% endif %}">{% if p.kind == "exact" %}Exact copy{% elif p.kind == "reworded" %}Reworded{% else %}Code structure{% endif %}</span>{% if p.sim %}<span>meaning {{ p.sim|floatformat:2 }}</span>{% endif %}</div>
+    <blockquote>{{ p.a }}</blockquote><blockquote>{{ p.b }}</blockquote>
+  </div>{% empty %}<p class="muted">No passages recorded.</p>{% endfor %}</div>
+</section>
+{% endblock %}

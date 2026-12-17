@@ -6,6 +6,7 @@
 #
 # Output: $EXAMDESK_BACKUP_DIR (default /var/backups/examdesk)/<timestamp>/
 #   db.dump          pg_dump custom format (restore with deploy/restore.sh)
+#   uploads.tar.gz   UploadDesk documents (the examdesk-uploads volume)
 #   env.production   the secrets file
 #
 # Copy backups off the server too (rclone, rsync, provider snapshots).
@@ -42,6 +43,12 @@ info "Dumping database '$db'"
 dc exec -T postgres pg_dump -U "$user" -d "$db" -Fc > "$dest/db.dump"
 [ -s "$dest/db.dump" ] || die "pg_dump produced an empty file"
 ok "db.dump $(du -h "$dest/db.dump" | cut -f1)"
+
+if dc ps -q web 2>/dev/null | grep -q .; then
+  dc exec -T web tar -C /data/uploads -czf - files > "$dest/uploads.tar.gz" 2>/dev/null \
+    && ok "uploads.tar.gz $(du -h "$dest/uploads.tar.gz" | cut -f1)" \
+    || warn "could not archive the uploaded documents (no UploadDesk files yet?)"
+fi
 
 cp "$ENV_FILE" "$dest/env.production"; chmod 600 "$dest/env.production"
 ok "secrets file"

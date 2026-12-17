@@ -15,6 +15,10 @@ urlpatterns = [
     path("college/", include("exams.urls_admin")),
     path("staff/", include("academics.urls_staff")),
     path("staff/", include("exams.urls_faculty")),
+    path("staff/uploads/", include("uploaddesk.urls_staff")),
     path("exam/", include("exams.urls_student")),
+    # UploadDesk student pages. In production they live on their own host
+    # (UPLOADDESK_HOSTS, see uploaddesk/middleware.py); here they redirect there.
+    path("upload/", include("uploaddesk.urls_student")),
     path("django-admin/", admin.site.urls),
 ]

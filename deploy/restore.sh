@@ -3,7 +3,8 @@
 #
 #   ./deploy/restore.sh /var/backups/examdesk/20261216T034500Z
 #
-# Replaces the current database. The web and scheduler are stopped meanwhile.
+# Replaces the current database (and UploadDesk documents, when the backup has
+# them). The web, scheduler and worker are stopped meanwhile.
 
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -20,11 +21,15 @@ printf 'This replaces the ExamDesk database with %s. Type RESTORE to continue: '
 read -r answer
 [ "$answer" = "RESTORE" ] || die "Cancelled"
 
-info "Stopping web and scheduler"
-dc stop web scheduler
+info "Stopping web, scheduler and the UploadDesk worker"
+dc stop web scheduler uploaddesk-worker 2>/dev/null || dc stop web scheduler
 dc up -d postgres
 info "Restoring database"
 dc exec -T postgres pg_restore -U "$user" -d "$db" --clean --if-exists --no-owner < "$src/db.dump"
+if [ -f "$src/uploads.tar.gz" ]; then
+  info "Restoring uploaded documents"
+  dc run --rm --no-deps -T --entrypoint sh web -c 'rm -rf /data/uploads/files && tar -C /data/uploads -xzf -' < "$src/uploads.tar.gz"
+fi
 info "Starting ExamDesk"
 dc up -d
 wait_healthy 300 && ok "Restored from $src"
