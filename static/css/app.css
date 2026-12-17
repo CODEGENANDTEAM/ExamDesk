@@ -749,8 +749,8 @@ dialog.palette { width: min(620px, calc(100vw - 24px)); margin-top: 12vh; }
 .consequences { display: grid; gap: 6px; margin: 0; padding: 12px 14px 12px 32px; border: 1px solid var(--danger-line); border-left: 3px solid var(--danger); border-radius: var(--radius); background: var(--danger-bg); font-size: 14px; font-weight: 500; }
 
 /* 13. Examination interface ---------------------------------------------------------- */
-body.exam-body { overflow: hidden; height: 100vh; height: 100dvh; }
-.exam-app { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100vh; height: 100dvh; -webkit-user-select: none; user-select: none; }
+body.exam-body { overflow: hidden; height: 100vh; height: 100dvh; height: var(--exam-vh, 100dvh); }
+.exam-app { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100vh; height: 100dvh; height: var(--exam-vh, 100dvh); -webkit-user-select: none; user-select: none; }
 .exam-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 20px; padding: 0 20px; min-height: 64px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .exam-header .brand { font-size: 22px; }
 .exam-header .exam-title { display: grid; min-width: 0; line-height: 1.25; }
@@ -973,12 +973,12 @@ table.monitor .cam-cell .stack-cell .sub { white-space: nowrap; max-width: none;
   .student-bar, .student-main, .student-foot { padding-left: 16px; padding-right: 16px; }
   .exam-hero { grid-template-columns: 1fr; }
   .exam-hero .countdown-block { text-align: left; justify-items: start; }
-  body.exam-body { overflow: hidden; height: 100vh; height: 100dvh; }
-  .exam-app { height: 100vh; height: 100dvh; }
+  body.exam-body { overflow: hidden; height: 100vh; height: 100dvh; height: var(--exam-vh, 100dvh); }
+  .exam-app { height: 100vh; height: 100dvh; height: var(--exam-vh, 100dvh); }
   .exam-header { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 12px; gap: 10px; min-height: 56px; position: relative; z-index: 3; }
   .exam-header .brand, .trust { display: none; }
   .exam-main { grid-template-columns: 1fr; min-height: 0; }
-  .question-pane { padding: 14px 14px 0; overscroll-behavior: contain; }
+  .question-pane { padding: 14px 14px calc(var(--qfoot-h, 124px) + 12px); overscroll-behavior: contain; }
   .question-sheet { min-height: 100%; }
   .q-meta { flex-wrap: wrap; padding-bottom: 10px; margin-bottom: 14px; }
   .q-number strong { font-size: 24px; }
@@ -987,10 +987,11 @@ table.monitor .cam-cell .stack-cell .sub { white-space: nowrap; max-width: none;
   .option { min-height: 56px; padding: 12px 14px; gap: 12px; grid-template-columns: 34px minmax(0, 1fr); }
   .option .key { width: 34px; height: 34px; font-size: 14px; }
   .q-foot {
-    position: sticky; bottom: 0; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    grid-template-areas: "clear clear clear" "prev nav next"; gap: 8px; margin: auto -14px 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
-    background: var(--surface); border-top: 1px solid var(--line);
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-areas: "clear clear clear" "prev nav next"; gap: 8px; margin: 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+    background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.06);
   }
+
   .q-foot .hint { display: none; }
   .q-foot .btn { min-height: 48px; }
   #prev-btn { grid-area: prev; }
@@ -1059,7 +1060,7 @@ table.monitor .cam-cell .stack-cell .sub { white-space: nowrap; max-width: none;
   .exam-header .right { gap: 8px; }
   .selfview { width: 34px; height: 44px; }
   #submit-btn { padding: 0 10px; }
-  .q-foot { margin: auto -14px 0; gap: 6px; }
+  .q-foot { gap: 6px; padding-left: 10px; padding-right: 10px; }
   .q-foot .btn { padding: 0 10px; }
   .nav-toggle { min-width: 80px; }
   .option { padding: 10px 12px; }
