@@ -158,6 +158,74 @@ auto-submit for violations (see above).
   Network Access rules may prompt. Allow it once per lab image, or set the Chrome
   policy `LocalNetworkAccessAllowedForUrls` to `https://examdesk.codexonic.cloud`.
 
+### Mobile exams (camera proctored)
+
+A per-exam setting, **Mobile exam (camera proctored)** (`Exam.mobile_proctored`), for exams written on the
+students' own phones. Phones cannot run AxonDesk, so for this exam the front camera replaces the lab-PC
+check (attestation is skipped even when the college has AxonDesk tenants). **Allow any network (mobile
+data)** (`mobile_any_network`, default on) lets phones on mobile data in; off, the college's allowed
+networks still apply. **Keep camera snapshots for** 7 / 30 / 90 / 180 days (`snapshot_retention_days`).
+
+- **Before the start** (`static/js/proctor.js`): a consent notice (what is recorded, who sees it, how long
+  it is kept), then the front camera (`getUserMedia`, `facingMode: user`, no audio) with a live preview and
+  a face check (exactly one face, close enough, light enough, phone upright) held for 1.5 s; the head pose
+  and eye position at that moment become the student's baseline. The server refuses the warning
+  acknowledgement (`camera_required`) until consent was given and the camera reported "on" in the last
+  60 s, so without camera permission the exam cannot start. Full screen is requested where it exists
+  (Android Chrome) and the page tries to lock portrait; iPhone Safari has no element full screen, so there
+  the exam continues without it and leaving the app is still caught by visibility and focus.
+- **During the exam**: MediaPipe Face Landmarker (tasks-vision 1.4.0, WebAssembly, self-hosted in
+  `static/vendor/mediapipe/`, see `SOURCE.txt`) runs on the phone at 5 frames a second. Video never leaves
+  the phone. The page reports *proctoring events* (`POST /exam/api/proctor/`: kind, detector confidence,
+  duration, age) and a heartbeat every 10 s; questions are only served while the camera reported "on" in
+  the last 60 s (`428 camera_required`, never a violation). Snapshots (`POST /exam/api/snapshot/`): a
+  JPEG of at most 320 px every 30 s, at the face check and at each violation.
+- **The server decides** (`settings.PROCTOR_RULES`, `services.proctor_report`). Head and eye angles are
+  measured from the student's baseline: turned more than 28° sideways, 25° up or down, or eyes more than
+  16 % of the eye width to the side. A glance at the screen is not a violation.
+
+  | Event | Violation when | Otherwise |
+  |---|---|---|
+  | No face | 5 s without a break (confidence ≥ 0.5), or 3 times ≥ 1.5 s in 2 min | logged |
+  | More than one face | 2 s (≥ 0.6), or twice ≥ 1 s in 2 min | logged |
+  | Looking away | 6 s (≥ 0.6), or 4 times ≥ 1.5 s in 2 min | logged |
+  | Camera stopped / permission withdrawn | at once | |
+  | Camera paused by the phone | 3 s | logged |
+  | Phone rotated out of portrait | 2 s, or 3 times in 2 min | |
+  | Long-press, text selection, context menu (blocked) | 3 within 60 s | logged |
+  | Too far, too close, too dark, face tracking unavailable | never | logged, shown to faculty |
+
+  Plus the browser events every exam has, reported directly: leaving the app or tab (`visibilitychange`,
+  `pagehide`, `blur`), leaving full screen, copy/cut/paste, reload. A violation goes through the college's
+  lockout policy like any other (lock, then submit; the 2-second duplicate window; recovery codes and the
+  final warning). Events are validated (known kinds, confidence 0–1, at most 40 per request, 240 a minute
+  per attempt), stored idempotently by (page id, sequence) so a retry over a flaky connection never counts
+  twice, and dated from their age so a queued event keeps its real time. Size heuristics for devtools and
+  the small-window check are off on phones (the address bar and keyboard resize the viewport).
+- **Snapshots** are JPEG only (checked from the bytes, not the name or the declared type), at most 150 KB
+  and 640 px a side, at most 8 a minute per attempt, stored in the database (`ProctorSnapshot`, the
+  containers are read-only) with `expires_at` = upload + retention. The scheduler deletes expired ones every
+  sweep (`close_expired_attempts`), and an expired one is never served. Only staff of the exam's college
+  with run permission for that exam can open them (`/staff/exams/<exam>/snapshots/<id>/`, `no-store`);
+  opening a student's camera panel is written to the admin audit log.
+- **Faculty**: the live monitor shows a Camera column (latest snapshot, camera on / off / no report,
+  number of flags); clicking it opens the camera panel with the latest snapshot, the snapshot strip, the
+  timeline of violations, flags and camera events, and Unlock / Recovery code. The attempt page has the
+  full timeline and gallery. Student activity has full sentences for consent, the face check and the camera
+  stopping.
+- **CSP**: the mobile exam page alone adds `'wasm-unsafe-eval'` to `script-src` (WebAssembly compilation
+  only; JavaScript `eval` stays blocked) and `camera=(self)` to `Permissions-Policy`. Everything is served
+  from `'self'`; no CDN, no worker, no `blob:` script. Every other page keeps `script-src 'self'` and
+  `camera=()`.
+- **Weight**: the phone downloads about 7.7 MB once (WebAssembly 4.2 MB gzipped, model 3.3 MB, cached
+  under hashed names). If face tracking cannot load (an old phone without WebAssembly SIMD, or 90 s on a
+  slow network) the exam still runs with the camera and snapshots, and the monitor shows "no tracking".
+
+**What it cannot do.** A browser cannot stop a second device from photographing the screen, cannot see
+anyone outside the camera's view, cannot hear, and cannot stop a student who modifies the page. Face
+tracking is a deterrent and a record for faculty to review, not proof. Keep students where an invigilator
+can see them.
+
 ## Local development
 
 Windows (PowerShell) or any shell with Python 3.13:

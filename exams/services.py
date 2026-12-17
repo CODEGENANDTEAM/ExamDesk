@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from accounts.models import ViolationPolicy
@@ -24,6 +24,8 @@ from .models import (
     Attendance,
     Exam,
     LabComputer,
+    ProctorEvent,
+    ProctorSnapshot,
     RecoveryCode,
     SeatOverride,
     SignInLog,
@@ -111,9 +113,25 @@ VIOLATION_TRIGGERS = [
 ]
 
 
-def violation_triggers(college) -> list[str]:
+MOBILE_VIOLATION_TRIGGERS = [
+    "Switching apps or tabs, opening notifications, or locking the phone",
+    "Leaving full screen (where your phone supports it)",
+    "Turning the camera off, covering it, or the camera stopping",
+    "No face in the camera for 5 seconds",
+    "Another face in the camera",
+    "Looking away from the screen for 6 seconds (or repeatedly)",
+    "Rotating the phone out of portrait",
+    "Copying, cutting or pasting; repeated long-press or text selection",
+    "Reloading or closing the page",
+]
+
+
+def violation_triggers(college, exam: Exam | None = None) -> list[str]:
+    if exam is not None and exam.mobile_proctored:
+        return list(MOBILE_VIOLATION_TRIGGERS)
     items = list(VIOLATION_TRIGGERS)
-    if college.requires_attestation:
+    attestation = exam.requires_attestation if exam is not None else college.requires_attestation
+    if attestation:
         items.append("This PC failing the lab-PC check (AxonDesk)")
     return items
 
@@ -222,7 +240,7 @@ def resolve_signin(*, code: str, roll_no: str, student_id: str, ip: str | None) 
     exam = Exam.objects.select_related("college").filter(code=code).first() if code else None
     if exam is None or exam.status == Exam.Status.DRAFT:
         raise ExamError("invalid", GENERIC_SIGNIN_ERROR)
-    if not exam.college.ip_allowed(ip):
+    if not exam.network_allowed(ip):
         raise ExamError("network", "This exam can only be taken from the college lab network.")
     student = (
         Student.objects.filter(college=exam.college, roll_no__iexact=roll_no, is_active=True, class_group__in=exam.classes.all())
@@ -282,7 +300,7 @@ def override_for(exam: Exam, student: Student) -> SeatOverride | None:
     return SeatOverride.objects.filter(exam=exam, student=student).first()
 
 
-def admit(exam: Exam, student: Student, *, token: str, ip: str | None, device: dict | None) -> tuple[Attempt, str]:
+def admit(exam: Exam, student: Student, *, token: str, ip: str | None, device: dict | None, device_label: str = "") -> tuple[Attempt, str]:
     """Create or resume the student's single attempt for this session. Returns (attempt, kind)."""
     token_hash = hash_token(token)
     with transaction.atomic():
@@ -319,13 +337,19 @@ def admit(exam: Exam, student: Student, *, token: str, ip: str | None, device: d
             attempt.last_attested_at = timezone.now()
         elif kind == Attendance.Kind.MOVE:
             attempt.pc_host, attempt.pc_device_id, attempt.device_verified = "", "", False
+        if not device and exam.mobile_proctored and device_label:
+            attempt.pc_host = device_label[:255]  # not verified: the browser's own description of itself
+            if kind == Attendance.Kind.MOVE:
+                attempt.camera_state, attempt.camera_on_at = "", None  # the new phone must show its camera again
         attempt.save()
         Attendance.objects.create(
             attempt=attempt, kind=kind, ip=ip, pc_host=attempt.pc_host if device else "", pc_device_id=attempt.pc_device_id if device else ""
         )
         SignInLog.objects.create(exam=exam, student=student, ip=ip, accepted=True, reason=kind)
         where = f" on {attempt.pc_host}" if device and attempt.pc_host else ""
-        if not device and exam.college.requires_attestation and override is not None and override.allow_unverified:
+        if exam.mobile_proctored:
+            where = f" on a phone ({attempt.pc_host})" if attempt.pc_host else " on a phone"
+        if not device and exam.requires_attestation and override is not None and override.allow_unverified:
             where = " (lab-PC verification waived by the invigilator)"
         late = " (late arrival: the exam had started)" if kind == Attendance.Kind.START and timezone.now() > exam.starts_at else ""
         log_event(attempt, StudentEvent.Kind.SIGNIN, subkind=kind, detail=f"{Attendance.Kind(kind).label}{where}{late}", ip=ip)
@@ -627,8 +651,7 @@ def record_violation(attempt: Attempt, kind: str, detail: str = "") -> Violation
 
 def enforce_attestation(attempt: Attempt, now=None) -> Violation | None:
     """Server-side check that the browser keeps attesting; a silent client counts as unverified."""
-    college = attempt.exam.college
-    if attempt.is_final or attempt.status != Attempt.Status.IN_PROGRESS or not college.requires_attestation:
+    if attempt.is_final or attempt.status != Attempt.Status.IN_PROGRESS or not attempt.exam.requires_attestation:
         return None
     if attempt_phase(attempt, now) != LIVE:
         return None
@@ -696,6 +719,9 @@ def acknowledge_warning(attempt: Attempt, ip: str | None = None) -> Attempt:
             raise ExamError("locked", "Your exam is locked. Ask your invigilator.")
         if attempt_phase(locked, now) == WAITING:
             raise ExamError("too_early", "The warning opens 1 minute before the start.")
+        if locked.exam.mobile_proctored and not camera_ready(locked, now):
+            # Without camera permission (and the consent notice) a mobile exam cannot start.
+            raise ExamError("camera_required", "Turn on your front camera and complete the camera check first.")
         clock = int((now - locked.started_at).total_seconds())
         if locked.recovered:
             if locked.final_warning_ack_at is None:
@@ -862,12 +888,17 @@ def redeem_recovery_code(attempt: Attempt, code: str, *, ip: str | None = None) 
 # ------------------------------------------------------------------ monitor
 def monitor_rows(exam: Exam) -> list[dict]:
     now = timezone.now()
-    attempts = {
-        a.student_id: a
-        for a in exam.attempts.select_related("student", "student__class_group").annotate(
-            answered=Count("items", filter=Q(items__selected__isnull=False))
+    qs = exam.attempts.select_related("student", "student__class_group").annotate(
+        answered=Count("items", filter=Q(items__selected__isnull=False))
+    )
+    flags = {}
+    if exam.mobile_proctored:
+        latest_snap = ProctorSnapshot.objects.filter(attempt=OuterRef("pk")).order_by("-captured_at", "-id")
+        qs = qs.annotate(snap_id=Subquery(latest_snap.values("id")[:1]), snap_at=Subquery(latest_snap.values("captured_at")[:1]))
+        flags = dict(
+            ProctorEvent.objects.filter(attempt__exam=exam).values("attempt_id").annotate(n=Count("id")).values_list("attempt_id", "n")
         )
-    }
+    attempts = {a.student_id: a for a in qs}
     latest = {}
     for v in Violation.objects.filter(attempt__exam=exam).order_by("attempt_id", "-created_at"):
         latest.setdefault(v.attempt_id, v)
@@ -888,7 +919,7 @@ def monitor_rows(exam: Exam) -> list[dict]:
         rows.append(
             row_for(
                 exam, student, attempts.get(student.id), latest=latest, override=overrides.get(student.id),
-                refusal=refusals.get(student.id), now=now, codes=codes,
+                refusal=refusals.get(student.id), now=now, codes=codes, flags=flags,
             )
         )
     return rows
@@ -910,11 +941,10 @@ def display_status(attempt: Attempt, now=None) -> str:
     return "ready" if phase != LIVE else attempt.status
 
 
-def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSET, now=None, answered=None, codes=None) -> dict:
+def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSET, now=None, answered=None, codes=None, flags=None) -> dict:
     now = now or timezone.now()
     if refusal is _UNSET:
         refusal = SignInLog.objects.filter(exam=exam, student=student, accepted=False).order_by("-created_at").first()
-    college = exam.college
     if attempt is None:
         status = "absent" if exam.has_ended else "not_started"
     else:
@@ -936,7 +966,13 @@ def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSE
         "ip": "",
         "score": None,
         "submit_reason": "",
-        "attestation": college.requires_attestation,
+        "attestation": exam.requires_attestation,
+        "mobile": exam.mobile_proctored,
+        "camera": "",
+        "camera_seen": None,
+        "face_tracking": "",
+        "snapshot": None,
+        "proctor_flags": 0,
         "allow_unverified": bool(override and override.allow_unverified),
         "allow_move": bool(override and override.allow_move),
         "last_seen": None,
@@ -957,7 +993,10 @@ def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSE
         if answered is None:
             answered = attempt.items.filter(selected__isnull=False).count()
         v = (latest or {}).get(attempt.id) if latest is not None else attempt.violations.order_by("-created_at").first()
-        if college.requires_attestation:
+        if exam.mobile_proctored:
+            pc = attempt.pc_host or "phone"
+            row.update(_camera_fields(exam, attempt, now, flags))
+        elif exam.requires_attestation:
             pc = attempt.pc_host if attempt.device_verified else ("verification waived" if row["allow_unverified"] else "not verified")
         else:
             pc = attempt.pc_host or "not required"
@@ -996,3 +1035,286 @@ def row_for(exam, student, attempt, *, latest=None, override=None, refusal=_UNSE
                 "pending_until": timezone.localtime(pending.expires_at).strftime("%H:%M") if pending and not block else None,
             }
     return row
+
+
+def snapshot_url(exam_id: int, snapshot_id: int) -> str:
+    return f"/staff/exams/{exam_id}/snapshots/{snapshot_id}/"
+
+
+def camera_status(attempt: Attempt, now=None) -> str:
+    """on / off / denied / unavailable from the last heartbeat; "silent" when it is stale; "" before any."""
+    if attempt.camera_seen_at is None:
+        return ""
+    now = now or timezone.now()
+    if now - attempt.camera_seen_at > timedelta(seconds=settings.PROCTOR_CAMERA_STALE_SECONDS):
+        return "silent"
+    return attempt.camera_state or ""
+
+
+def _camera_fields(exam: Exam, attempt: Attempt, now, flags=None) -> dict:
+    """Monitor columns for a mobile exam: camera status, latest snapshot, proctoring flags."""
+    if hasattr(attempt, "snap_id"):
+        snap = {"id": attempt.snap_id, "captured_at": attempt.snap_at} if attempt.snap_id else None
+    else:
+        snap = attempt.snapshots.order_by("-captured_at", "-id").values("id", "captured_at").first()
+    if flags is None:
+        n_flags = attempt.proctor_events.count()
+    else:
+        n_flags = flags.get(attempt.id, 0)
+    return {
+        "camera": "" if attempt.is_final else camera_status(attempt, now),
+        "camera_seen": attempt.camera_seen_at.isoformat() if attempt.camera_seen_at else None,
+        "face_tracking": attempt.face_tracking,
+        "snapshot": {
+            "id": snap["id"], "url": snapshot_url(exam.pk, snap["id"]),
+            "at": timezone.localtime(snap["captured_at"]).strftime("%H:%M:%S"),
+        } if snap else None,
+        "proctor_flags": n_flags,
+    }
+
+
+# ------------------------------------------------------------------ mobile proctoring
+# A mobile exam is written on the student's phone. The front camera replaces the AxonDesk
+# lab-PC check: face tracking runs in the browser (MediaPipe Face Landmarker), which reports
+# proctoring events (kind, detector confidence, duration). The server alone decides, from
+# settings.PROCTOR_RULES, which events are violations under the college's lockout policy.
+CAMERA_STATES = ("on", "off", "denied", "unavailable")
+TRACKING_STATES = ("on", "unavailable")
+
+
+def camera_ready(attempt: Attempt, now=None) -> bool:
+    """Consent given and the camera reported "on" recently (questions and the start need it)."""
+    now = now or timezone.now()
+    return (
+        attempt.proctor_consent_at is not None
+        and attempt.camera_state == "on"
+        and attempt.camera_on_at is not None
+        and now - attempt.camera_on_at <= timedelta(seconds=settings.PROCTOR_CAMERA_STALE_SECONDS)
+    )
+
+
+def rate_take(key: str, n: int, limit: tuple[int, int]) -> bool:
+    """Count n hits against a fixed-window budget. False when over the limit."""
+    from django.core.cache import cache
+
+    count, window = limit
+    key = f"rl:{key}"
+    if cache.add(key, n, timeout=window):
+        return n <= count
+    try:
+        current = cache.incr(key, n)
+    except ValueError:
+        cache.set(key, n, timeout=window)
+        current = n
+    return current <= count
+
+
+def proctor_rate_ok(attempt: Attempt, n_events: int) -> bool:
+    return rate_take(f"proctor:{attempt.pk}", max(1, n_events), settings.PROCTOR_EVENT_RATE)
+
+
+def _seconds(ms: int) -> str:
+    sec = ms / 1000
+    return f"{sec:.0f} s" if sec >= 10 else f"{sec:.1f} s"
+
+
+def _escalate(attempt: Attempt, event: ProctorEvent, now) -> Violation | None:
+    """Turn one stored proctoring event into a violation when the rules say so."""
+    vkind = ProctorEvent.VIOLATION_FOR.get(event.kind)
+    rule = settings.PROCTOR_RULES.get(event.kind) or {}
+    if vkind is None or event.confidence < rule.get("min_confidence", 0):
+        return None
+    label = ProctorEvent.Kind(event.kind).label
+    conf = f", confidence {event.confidence:.0%}" if event.confidence else ""
+    sustained_ms = rule.get("violation_ms")
+    if sustained_ms is not None and event.duration_ms >= sustained_ms:
+        detail = f"{label} for {_seconds(event.duration_ms)}{conf}" if event.duration_ms else label
+        violation = record_violation(attempt, vkind, detail[:300])
+        ProctorEvent.objects.filter(pk=event.pk).update(escalated=True, violation=violation)
+        return violation
+    repeat = rule.get("repeat")
+    if not repeat or event.duration_ms < rule.get("report_ms", 0):
+        return None
+    times, window = repeat
+    group = [k for k, v in ProctorEvent.VIOLATION_FOR.items() if v == vkind]
+    run = list(
+        attempt.proctor_events.filter(
+            kind__in=group, escalated=False, occurred_at__gt=event.occurred_at - timedelta(seconds=window),
+            occurred_at__lte=event.occurred_at + timedelta(seconds=1),
+        ).values_list("pk", "kind", "confidence", "duration_ms")
+    )
+    run = [
+        pk for pk, kind, confidence, duration in run
+        if confidence >= settings.PROCTOR_RULES[kind]["min_confidence"] and duration >= settings.PROCTOR_RULES[kind]["report_ms"]
+    ]
+    if len(run) < times:
+        return None
+    violation = record_violation(attempt, vkind, f"{ProctorEvent.Kind(event.kind).label}: {len(run)} times within {window} s"[:300])
+    ProctorEvent.objects.filter(pk__in=run).update(escalated=True)
+    ProctorEvent.objects.filter(pk=event.pk).update(violation=violation)
+    return violation
+
+
+def proctor_report(attempt: Attempt, *, camera: str | None = None, tracking: str | None = None, consent: bool = False,
+                   check: bool = False, events=(), client_id: str = "", ip: str | None = None, now=None) -> dict:
+    """A heartbeat and/or a batch of proctoring events from a mobile exam's browser.
+
+    Events are validated by the caller (see views_student.api_proctor). Retries are
+    idempotent: an event already stored under (client_id, seq) is acknowledged again but
+    never counted twice. Returns {"accepted": [seq, ...], "violations": n}.
+    """
+    now = now or timezone.now()
+    changed = False
+    with transaction.atomic():
+        locked = Attempt.objects.select_for_update().select_related("exam", "student").get(pk=attempt.pk)
+        fields = []
+        if camera in CAMERA_STATES:
+            was_on = locked.camera_state == "on"
+            locked.camera_state, locked.camera_seen_at = camera, now
+            fields += ["camera_state", "camera_seen_at"]
+            if camera == "on":
+                locked.camera_on_at = now
+                fields.append("camera_on_at")
+            elif was_on and not locked.is_final:
+                log_event(locked, StudentEvent.Kind.CAMERA_LOST, detail=f"camera reported {camera}", ip=ip, at=now)
+            changed = changed or (camera == "on") != was_on
+        if tracking in TRACKING_STATES and tracking != locked.face_tracking:
+            locked.face_tracking = tracking
+            fields.append("face_tracking")
+            changed = True
+        if consent and locked.proctor_consent_at is None and not locked.is_final:
+            locked.proctor_consent_at = now
+            fields.append("proctor_consent_at")
+            retention = locked.exam.snapshot_retention_days
+            log_event(locked, StudentEvent.Kind.CAMERA_CONSENT, detail=f"camera on; snapshots kept {retention} days", ip=ip, at=now)
+            changed = True
+        if check and locked.camera_check_at is None and locked.proctor_consent_at is not None and camera == "on" and not locked.is_final:
+            locked.camera_check_at = now
+            fields.append("camera_check_at")
+            log_event(
+                locked, StudentEvent.Kind.CAMERA_CHECK, ip=ip, at=now,
+                detail="one face, well lit" if tracking != "unavailable" else "camera on; face tracking unavailable on this phone",
+            )
+            changed = True
+        if fields:
+            locked.save(update_fields=fields)
+    accepted, stored = [], []
+    for ev in sorted(events, key=lambda e: -e["age_ms"]):
+        occurred = now - timedelta(milliseconds=min(ev["age_ms"], settings.PROCTOR_MAX_EVENT_AGE_SECONDS * 1000))
+        try:
+            with transaction.atomic():
+                obj = ProctorEvent.objects.create(
+                    attempt=attempt, kind=ev["kind"], confidence=ev["confidence"], duration_ms=ev["duration_ms"],
+                    detail=ev.get("detail", "")[:200], client_id=client_id[:24], seq=ev["seq"], occurred_at=occurred, created_at=now,
+                )
+        except IntegrityError:
+            accepted.append(ev["seq"])  # a retry of an event already stored
+            continue
+        accepted.append(ev["seq"])
+        stored.append(obj)
+    violations = 0
+    for obj in stored:
+        if _escalate(attempt, obj, now) is not None:
+            violations += 1
+    if (changed or stored) and not violations:
+        broadcast.attempt_changed(attempt)
+    attempt.refresh_from_db()
+    return {"accepted": accepted, "violations": violations}
+
+
+# ------------------------------------------------------------------ snapshots
+class SnapshotError(ExamError):
+    pass
+
+
+def jpeg_size(data: bytes) -> tuple[int, int] | None:
+    """(width, height) of a baseline or progressive JPEG, or None if it is not one."""
+    if len(data) < 4 or data[:3] != b"\xff\xd8\xff" or not data.rstrip(b"\x00").endswith(b"\xff\xd9"):
+        return None
+    i = 2
+    while i + 9 < len(data):
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker == 0xFF:  # fill byte
+            i += 1
+            continue
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        length = int.from_bytes(data[i + 2:i + 4], "big")
+        if length < 2:
+            return None
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            height = int.from_bytes(data[i + 5:i + 7], "big")
+            width = int.from_bytes(data[i + 7:i + 9], "big")
+            return (width, height) if width and height else None
+        if marker == 0xDA:  # start of scan before a frame header
+            return None
+        i += 2 + length
+    return None
+
+
+def store_snapshot(attempt: Attempt, data: bytes, *, reason: str, kind: str = "", age_ms: int = 0, now=None) -> ProctorSnapshot:
+    """Validate and keep one camera snapshot (JPEG only, small, bounded size) until the exam's retention ends."""
+    now = now or timezone.now()
+    if attempt.is_final:
+        raise SnapshotError("final", "This exam has been submitted.")
+    if not data or len(data) > settings.PROCTOR_SNAPSHOT_MAX_BYTES:
+        raise SnapshotError("too_large", f"Snapshots must be JPEG images of at most {settings.PROCTOR_SNAPSHOT_MAX_BYTES // 1024} KB.")
+    size = jpeg_size(data)
+    if size is None:
+        raise SnapshotError("bad_image", "Snapshots must be JPEG images.")
+    width, height = size
+    if max(width, height) > settings.PROCTOR_SNAPSHOT_MAX_SIDE:
+        raise SnapshotError("too_large", f"Snapshots may be at most {settings.PROCTOR_SNAPSHOT_MAX_SIDE} pixels on a side.")
+    if reason not in ProctorSnapshot.Reason.values:
+        reason = ProctorSnapshot.Reason.PERIODIC
+    if kind and kind not in ProctorEvent.Kind.values and kind not in Violation.Kind.values:
+        kind = ""
+    captured = now - timedelta(milliseconds=max(0, min(age_ms, settings.PROCTOR_MAX_EVENT_AGE_SECONDS * 1000)))
+    snap = ProctorSnapshot.objects.create(
+        attempt=attempt, reason=reason, kind=kind, image=data, size=len(data), width=width, height=height,
+        captured_at=captured, created_at=now, expires_at=now + timedelta(days=attempt.exam.snapshot_retention_days),
+    )
+    broadcast.attempt_changed(attempt)
+    return snap
+
+
+def purge_expired_snapshots(now=None) -> int:
+    """Delete every snapshot past its exam's retention (run by the scheduler)."""
+    deleted, _ = ProctorSnapshot.objects.filter(expires_at__lte=now or timezone.now()).delete()
+    return deleted
+
+
+def proctor_timeline(attempt: Attempt, limit: int = 300) -> list[dict]:
+    """Violations, proctoring events and camera events of one attempt, oldest first, for faculty review."""
+    items = []
+    for v in attempt.violations.order_by("-created_at")[:limit]:
+        items.append({
+            "at": v.created_at, "type": "violation", "kind": v.kind, "label": v.get_kind_display(), "detail": v.detail,
+            "result": v.get_action_display(), "counted": v.counted, "tone": "danger" if v.counted else "muted",
+        })
+    for e in attempt.proctor_events.order_by("-occurred_at")[:limit]:
+        rule = settings.PROCTOR_RULES.get(e.kind) or {}
+        items.append({
+            "at": e.occurred_at, "type": "event", "kind": e.kind, "label": e.get_kind_display(),
+            "detail": " · ".join(x for x in (
+                _seconds(e.duration_ms) if e.duration_ms else "", f"confidence {e.confidence:.0%}" if e.confidence else "", e.detail,
+            ) if x),
+            "result": "Counted as a violation" if e.escalated else ("Logged" if rule.get("violation_ms") is None and not rule.get("repeat") else "Below the threshold"),
+            "counted": False, "tone": "warn" if e.escalated else "muted",
+        })
+    for ev in attempt.events.filter(kind__in=[
+        StudentEvent.Kind.CAMERA_CONSENT, StudentEvent.Kind.CAMERA_CHECK, StudentEvent.Kind.CAMERA_LOST,
+        StudentEvent.Kind.LOCKED, StudentEvent.Kind.UNLOCKED, StudentEvent.Kind.RECOVERY_USED,
+    ]).order_by("-created_at")[:limit]:
+        items.append({
+            "at": ev.created_at, "type": "camera" if ev.kind.startswith("camera") else "status", "kind": ev.kind,
+            "label": ev.get_kind_display(), "detail": ev.detail, "result": "", "counted": False,
+            "tone": "danger" if ev.kind in (StudentEvent.Kind.CAMERA_LOST, StudentEvent.Kind.LOCKED) else "ok",
+        })
+    items.sort(key=lambda x: x["at"])
+    for x in items:
+        x["time"] = timezone.localtime(x.pop("at")).strftime("%H:%M:%S")
+    return items[-limit:]

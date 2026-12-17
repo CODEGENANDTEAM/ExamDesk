@@ -8,6 +8,12 @@
   var dataUrl = root.getAttribute("data-data-url");
   var actionTpl = root.getAttribute("data-action-url");
   var detailTpl = root.getAttribute("data-detail-url");
+  var MOBILE = root.getAttribute("data-mobile") === "1";
+  var proctorTpl = root.getAttribute("data-proctor-url");
+  var CAMERA = {
+    on: ["Camera on", "ok"], off: ["Camera off", "danger"], denied: ["Camera blocked", "danger"],
+    unavailable: ["No camera", "danger"], silent: ["No camera report", "warn"], "": ["Camera not started", "muted"]
+  };
   var rows = {}, order = [], filter = "all", query = "";
   var socketOk = false;
   var STATUS = {
@@ -20,11 +26,12 @@
   function attention(row) {
     if (row.status === "locked" || row.silent || row.final_warning) return true;
     if (row.refusal && row.status !== "submitted") return true;
+    if (row.mobile && (row.status === "in_progress" || row.status === "ready") && row.camera !== "on") return true;
     return !!(row.attestation && ACTIVE[row.status] && row.pc === "not verified");
   }
   function matches(row) {
     if (query) {
-      var hay = (row.roll_no + " " + row.name + " " + (row.pc || "") + " " + (row["class"] || "")).toLowerCase();
+      var hay = (row.roll_no + " " + row.name + " " + (row.pc || "") + " " + (row["class"] || "") + " " + (row.camera ? "camera " + row.camera : "")).toLowerCase();
       if (hay.indexOf(query) < 0) return false;
     }
     if (filter === "all") return true;
@@ -96,12 +103,39 @@
     if (row.latest_violation) vs.appendChild(sub(row.latest_violation.at + " " + row.latest_violation.kind));
     v.appendChild(vs);
     tr.appendChild(v);
-    var pc = td("Lab PC");
-    if (row.pc === "not verified") pc.appendChild(pill("Not verified", "warn"));
+    var pc = td(row.mobile ? "Camera" : "Lab PC");
+    if (row.mobile) {
+      // The whole cell opens the camera panel (latest snapshot, timeline, lock controls).
+      var cam = el(row.attempt ? "button" : "div", "cam-cell");
+      if (row.attempt) {
+        cam.type = "button";
+        cam.setAttribute("data-action", "proctoring");
+        cam.setAttribute("data-student", row.student);
+        cam.setAttribute("aria-label", "Camera and violations for " + row.roll_no);
+      }
+      if (row.snapshot) {
+        var img = el("img", "snap-thumb");
+        img.src = row.snapshot.url;
+        img.alt = "Latest snapshot of " + row.roll_no + " at " + row.snapshot.at;
+        img.loading = "lazy";
+        cam.appendChild(img);
+      }
+      var cs = el("div", "stack-cell");
+      var c = row.attempt && row.status !== "submitted" ? (CAMERA[row.camera] || [row.camera, "plain"]) : null;
+      if (c) cs.appendChild(pill(c[0], c[1]));
+      var notes = [];
+      if (row.proctor_flags) notes.push(row.proctor_flags + " flag" + (row.proctor_flags === 1 ? "" : "s"));
+      if (row.face_tracking === "unavailable") notes.push("no tracking");
+      if (notes.length) cs.appendChild(sub(notes.join(" · "), row.face_tracking === "unavailable" ? "danger" : ""));
+      if (!row.attempt) cs.appendChild(el("span", "muted", "–"));
+      cam.appendChild(cs);
+      pc.appendChild(cam);
+      pc.title = (row.pc && row.pc !== "phone" ? row.pc : "Phone") + (row.ip ? " · " + row.ip : "");
+    } else if (row.pc === "not verified") pc.appendChild(pill("Not verified", "warn"));
     else if (row.pc === "verification waived") pc.appendChild(pill("Waived", "warn"));
     else if (row.pc && row.pc !== "not required") { pc.appendChild(el("span", "mono", row.pc)); if (row.attestation) pc.appendChild(sub("verified")); }
     else pc.appendChild(el("span", "muted", row.pc ? "Not required" : "–"));
-    if (row.ip) pc.appendChild(sub(row.ip, "mono"));
+    if (row.ip && !row.mobile) pc.appendChild(sub(row.ip, "mono"));  // mobile: device and address are in the tooltip
     tr.appendChild(pc);
     var sb = td("Submitted", "nowrap");
     if (row.submitted_at) { sb.appendChild(el("span", "mono", row.submitted_at)); sb.appendChild(sub(row.submit_reason)); }
@@ -119,6 +153,7 @@
     }
     // Less frequent actions live in a compact per-row menu.
     var more = [];
+    if (row.mobile && row.attempt) more.push(["Camera and violations", "proctoring", ""]);
     if (live) more.push(["Extend time", "extend", ""]);
     if (live && !row.allow_move) more.push(["Allow move to another PC", "allow_move", ""]);
     if (row.attestation && !row.allow_unverified && row.status !== "submitted" && row.status !== "absent") more.push(["Allow unverified PC", "allow_unverified", ""]);
@@ -307,6 +342,7 @@
     var action = b.getAttribute("data-action"), id = b.getAttribute("data-student"), row = rows[id];
     var who = row.roll_no + " · " + row.name;
     if (action === "recovery") return openRecovery(row);
+    if (action === "proctoring") return openProctor(row);
     if (action === "unlock") return post(b, id, { action: action });
     if (action === "extend") {
       return X.dialog({
@@ -383,6 +419,80 @@
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () {});
   });
   dlg.addEventListener("close", function () { document.getElementById("rec-code").textContent = ""; });
+
+  // ------------------------------------------------------------------ camera proctoring (mobile exams)
+  var prDlg = document.getElementById("proctor-dialog");
+  var prRow = null;
+  function showSnap(s) {
+    var img = document.getElementById("pr-image");
+    img.hidden = !s;
+    if (s) { img.src = s.url; img.alt = "Snapshot at " + s.at + (s.kind_label ? ", " + s.kind_label : ""); }
+    document.getElementById("pr-caption").textContent = s ? s.at + " IST · " + s.reason + (s.kind_label ? " · " + s.kind_label : "") + " · deleted " + s.expires : "No snapshot yet.";
+    document.querySelectorAll("#pr-strip button").forEach(function (b) { b.setAttribute("aria-pressed", s && b.getAttribute("data-id") === String(s.id) ? "true" : "false"); });
+  }
+  function paintProctorStatus(row) {
+    var st = document.getElementById("pr-status");
+    st.textContent = "";
+    var s = STATUS[row.status] || [row.status, "plain"];
+    st.appendChild(pill(s[0], s[1]));
+    if (row.status !== "submitted") { var c = CAMERA[row.camera] || [row.camera, "plain"]; st.appendChild(pill(c[0], c[1])); }
+    if (row.final_warning) st.appendChild(pill("Final warning", "danger"));
+    st.appendChild(el("span", "muted small", row.violations + " counted violation(s) · " + (row.pc || "phone")));
+    document.getElementById("pr-unlock").hidden = row.status !== "locked";
+    var rb = document.getElementById("pr-recovery");
+    rb.hidden = !row.recovery;
+    rb.disabled = !(row.recovery && row.recovery.available);
+    rb.title = row.recovery && !row.recovery.available ? row.recovery.reason : "";
+  }
+  function openProctor(row) {
+    if (!prDlg) return;
+    prRow = row;
+    document.getElementById("pr-who").textContent = row.roll_no + " · " + row.name + (row["class"] ? " · " + row["class"] : "");
+    document.getElementById("pr-detail").href = detailTpl.replace("/0/", "/" + row.student + "/");
+    paintProctorStatus(row);
+    var strip = document.getElementById("pr-strip"), line = document.getElementById("pr-timeline");
+    strip.textContent = ""; line.textContent = "";
+    line.appendChild(el("li", "muted", "Loading…"));
+    showSnap(null);
+    prDlg.showModal();
+    fetch(proctorTpl.replace("/0/", "/" + row.student + "/"), { credentials: "same-origin", cache: "no-store" })
+      .then(function (r) { return r.json(); }).then(function (data) {
+        if (data.row) { upsert(data.row); prRow = rows[row.student]; paintProctorStatus(prRow); }
+        line.textContent = "";
+        if (!data.timeline.length) line.appendChild(el("li", "muted", "Nothing recorded yet."));
+        data.timeline.forEach(function (t) {
+          var li = el("li", "t-" + t.tone);
+          li.appendChild(el("time", "", t.time));
+          var what = el("div", "what");
+          what.appendChild(el("strong", "", (t.type === "violation" ? "Violation: " : t.type === "event" ? "Flag: " : "") + t.label));
+          if (t.detail) what.appendChild(el("span", "sub", t.detail));
+          if (t.result) what.appendChild(el("span", "sub", t.result));
+          li.appendChild(what);
+          line.appendChild(li);
+        });
+        line.scrollTop = line.scrollHeight;
+        data.snapshots.forEach(function (s) {
+          var b = el("button");
+          b.type = "button";
+          b.setAttribute("data-id", s.id);
+          b.setAttribute("aria-label", "Snapshot at " + s.at + (s.kind_label ? ", " + s.kind_label : ""));
+          var img = el("img"); img.src = s.url; img.alt = ""; img.loading = "lazy";
+          b.appendChild(img);
+          b.appendChild(el("span", "tag" + (s.kind ? " flag" : ""), s.at));
+          b.addEventListener("click", function () { showSnap(s); });
+          strip.appendChild(b);
+        });
+        showSnap(data.snapshots[0] || null);
+      }).catch(function () { line.textContent = ""; line.appendChild(el("li", "muted", "Could not load. Try again.")); });
+  }
+  if (prDlg) {
+    prDlg.addEventListener("click", function (e) { if (e.target.closest("[data-close]") || e.target === prDlg) prDlg.close(); });
+    document.getElementById("pr-unlock").addEventListener("click", function () {
+      var b = this, row = prRow;
+      post(b, row.student, { action: "unlock" }).then(function () { if (rows[row.student]) paintProctorStatus(rows[row.student]); });
+    });
+    document.getElementById("pr-recovery").addEventListener("click", function () { var row = rows[prRow.student]; prDlg.close(); openRecovery(row); });
+  }
 
   // ------------------------------------------------------------------ search and filter
   document.getElementById("filters").addEventListener("click", function (e) {

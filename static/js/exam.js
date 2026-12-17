@@ -17,6 +17,9 @@
   var QUEUE_KEY = "examdesk-pending-answers";
   var LETTERS = "ABCDEF";
   var MARK_KEY = "examdesk-pending-marks";
+  // Mobile exam (camera proctored, see proctor.js): the phone's camera replaces the lab-PC check.
+  var MOBILE = root.getAttribute("data-mobile") === "1";
+  var proctorReady = false;
 
   var $ = function (id) { return document.getElementById(id); };
   var state = {
@@ -36,9 +39,20 @@
   var lastReport = {};
   var devtoolsOpen = false, smallWindow = false;
 
+  // ------------------------------------------------------------------ full screen (standard or webkit-prefixed)
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function fsSupported() {
+    var el = document.documentElement;
+    return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) && (el.requestFullscreen || el.webkitRequestFullscreen));
+  }
+  // On a mobile exam a phone without element full screen (iPhone Safari) is allowed: leaving the
+  // app is still caught by visibility and focus. Everywhere else full screen is required.
+  function fsRequired() { return !MOBILE || fsSupported(); }
+
   // ------------------------------------------------------------------ network
-  function api(method, url, body) {
+  function api(method, url, body, keepalive) {
     var opts = { method: method, credentials: "same-origin", cache: "no-store", headers: { "X-CSRFToken": csrf } };
+    if (keepalive) opts.keepalive = true;
     if (body !== undefined) {
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
@@ -86,6 +100,7 @@
     state.finalWarning = !!s.final_warning;
     state.canRecover = !!s.can_recover;
     state.deviceVerified = !!s.device_verified;
+    state.cameraReady = !!s.camera_ready;
     if (typeof s.total === "number" && s.total !== state.total) { state.total = s.total; buildNav(); }
     if (Array.isArray(s.answered) && s.status !== "submitted") {
       state.answered = {};
@@ -101,6 +116,7 @@
     paintTrust(s);
     state.attestation = !!s.attestation;
     state.status = s.status;
+    if (MOBILE) document.dispatchEvent(new CustomEvent("exam:state", { detail: s }));
     if (s.status === "submitted") return finish(s.submit_reason);
     if (s.status === "locked") {
       $("locked-count").textContent = state.finalWarning ? "" :
@@ -109,7 +125,7 @@
     render();
   }
 
-  var SCREENS = ["ov-boot", "ov-waiting", "ov-warning", "ov-ready", "ov-start"];
+  var SCREENS = ["ov-boot", "ov-waiting", "ov-warning", "ov-ready", "ov-start"].concat(MOBILE ? ["ov-camera"] : []);
   function show(id) {
     SCREENS.forEach(function (x) { $(x).hidden = x !== id; });
   }
@@ -122,6 +138,7 @@
     $("locked-recover").hidden = !(locked && state.canRecover);
     if (locked) { show(null); return; }
     if (!booted) { show("ov-boot"); return; }
+    if (MOBILE && !proctorReady) { show("ov-camera"); $("ov-fullscreen").hidden = true; return; }
     if (!state.ack) {
       if (state.phase === "waiting") { show("ov-waiting"); updateChecks(); }
       else {
@@ -137,7 +154,7 @@
     if (state.phase !== "live") { show("ov-ready"); }
     else { show(null); if (!question) loadQuestion(state.current); }
     // Acknowledged and armed: the exam (or the ready screen) needs full screen.
-    $("ov-fullscreen").hidden = !!document.fullscreenElement;
+    $("ov-fullscreen").hidden = !fsRequired() || !!fsElement();
   }
 
   // Readiness checks: a status label with text, never colour alone.
@@ -148,16 +165,19 @@
   }
   function updateChecks() {
     check("chk-conn", connOk, connOk ? "Ready" : "Offline, retrying");
-    var fsOk = !!(document.fullscreenEnabled && document.documentElement.requestFullscreen);
-    check("chk-fs", fsOk, fsOk ? "Ready" : "Not available: tell your invigilator");
+    var fsOk = fsSupported();
+    if (MOBILE && !fsOk) check("chk-fs", null, "Not on this phone: allowed");
+    else check("chk-fs", fsOk, fsOk ? "Ready" : "Not available: tell your invigilator");
     var extended = window.screen && window.screen.isExtended === true;
     check("chk-mon", !extended, extended ? "Second monitor connected: disconnect it" : "Ready");
+    if (MOBILE && $("chk-cam")) check("chk-cam", !!state.cameraReady, state.cameraReady ? "On" : "Off: turn it on");
     $("chk-pc-row").hidden = !state.attestation;
     if (state.attestation) check("chk-pc", state.deviceVerified, state.deviceVerified ? "Verified" : "Not verified yet");
   }
   // Header: verified identity, lab PC, active session (all from the server's state).
   function paintTrust(s) {
     var pc = $("trust-pc");
+    if (!pc) return;  // mobile exam: the camera status is painted by proctor.js
     var label = pc.querySelector("span");
     if (s.pc) { label.textContent = s.pc; pc.classList.remove("no"); }
     else if (s.attestation) { label.textContent = "Not verified"; pc.classList.add("no"); }
@@ -199,7 +219,10 @@
     $("done-reason").textContent = (reason ? reason + ". " : "") + "Your answers have been recorded. You may leave when your invigilator says so.";
     $("ov-done").hidden = false;
     try { localStorage.removeItem(QUEUE_KEY); localStorage.removeItem(MARK_KEY); } catch (e) { /* ignore */ }
-    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {});
+    if (fsElement()) {
+      var exit = document.exitFullscreen || document.webkitExitFullscreen;
+      try { var p = exit.call(document); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ }
+    }
   }
 
   // ------------------------------------------------------------------ navigator
@@ -237,6 +260,8 @@
     $("count-open").textContent = c.open.length;
     $("count-marked").textContent = c.marked.length;
     $("progress-bar").style.width = (state.total ? Math.round(100 * c.answered.length / state.total) : 0) + "%";
+    $("nav-toggle-text").textContent = state.total ? state.current + " / " + state.total : "Questions";
+    $("nav-toggle").setAttribute("aria-label", "Question list: question " + state.current + " of " + state.total + ", " + c.answered.length + " answered");
   }
   $("nav").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-pos]");
@@ -322,6 +347,15 @@
     paintNav();
     api("GET", "/exam/api/q/" + pos + "/").then(function (res) {
       if (res._status === 401) return signedOut(res.message);
+      if (res._status === 428) {
+        // Mobile exam: the server has not heard from the camera lately. Never a violation:
+        // ask proctor.js to report (or restart) the camera, then try again.
+        question = null;
+        setSaveState("Waiting for your camera…", true);
+        document.dispatchEvent(new CustomEvent("exam:camera-needed"));
+        setTimeout(function () { if (state.current === pos) loadQuestion(pos); }, 2500);
+        return;
+      }
       if (!res.ok) { question = null; return applyState(res); }
       question = res.question;
       if (Object.prototype.hasOwnProperty.call(pending, String(pos))) question.selected = pending[pos];
@@ -471,12 +505,15 @@
     if (lastReport[kind] && now - lastReport[kind] < 1000) return;
     lastReport[kind] = now;
     violationQueue.push({ kind: kind, detail: detail || "" });
+    if (MOBILE) document.dispatchEvent(new CustomEvent("exam:violation", { detail: { kind: kind } }));
     sendViolations();
   }
   function sendViolations() {
     if (!violationQueue.length) return;
     var v = violationQueue[0];
-    api("POST", "/exam/api/violation/", v).then(function (res) {
+    // A phone that is leaving the app may kill a normal request: keepalive lets it finish.
+    var keepalive = document.visibilityState === "hidden";
+    api("POST", "/exam/api/violation/", v, keepalive).then(function (res) {
       violationQueue.shift();
       applyState(res);
       sendViolations();
@@ -484,18 +521,26 @@
   }
 
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "hidden") report("tab_switch", "page hidden");
+    if (document.visibilityState === "hidden") report("tab_switch", MOBILE ? "left the exam (app switch, notifications or screen off)" : "page hidden");
   });
+  window.addEventListener("pagehide", function () { report("tab_switch", "page hidden (pagehide)"); });
   window.addEventListener("blur", function () { report("window_blur", "window lost focus"); });
-  document.addEventListener("fullscreenchange", function () {
+  function onFullscreenChange() {
     if (!armed || finished) return;
-    if (!document.fullscreenElement) {
+    if (!fsElement()) {
       if (state.ack && state.status === "in_progress") $("ov-fullscreen").hidden = false;
       if (state.status === "in_progress") report("fullscreen_exit", "left full screen");
     } else {
       $("ov-fullscreen").hidden = true;
     }
-  });
+  }
+  document.addEventListener("fullscreenchange", onFullscreenChange);
+  document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+  if (MOBILE && window.history && history.pushState) {
+    // Android's back button: stay on the exam (leaving full screen is reported on its own).
+    history.pushState({ exam: 1 }, "", location.href);
+    window.addEventListener("popstate", function () { if (!finished) history.pushState({ exam: 1 }, "", location.href); });
+  }
   ["copy", "cut", "paste"].forEach(function (type) {
     document.addEventListener(type, function (e) { e.preventDefault(); report("copy_attempt", type); });
   });
@@ -527,7 +572,9 @@
   });
 
   function checkWindow() {
-    if (!armed || finished) return;
+    // Phones: the viewport changes with the address bar and keyboard, so size-based
+    // devtools and small-window heuristics would only produce false alarms.
+    if (!armed || finished || MOBILE) return;
     // Docked developer tools shrink the viewport while the outer window stays full size.
     var gapW = window.outerWidth - window.innerWidth, gapH = window.outerHeight - window.innerHeight;
     var open = document.fullscreenElement ? (gapW > 100 || gapH > 100) : (gapW > 200 || gapH > 250);
@@ -635,13 +682,22 @@
   // ------------------------------------------------------------------ start
   function enterFullscreen() {
     var el = document.documentElement;
-    if (!el.requestFullscreen) return Promise.reject(new Error("no fullscreen"));
+    if (!fsSupported()) {
+      // iPhone Safari has no element full screen: a mobile exam continues without it.
+      return MOBILE ? Promise.resolve() : Promise.reject(new Error("no fullscreen"));
+    }
+    var request = el.requestFullscreen ? function () { return el.requestFullscreen({ navigationUI: "hide" }); }
+      : function () { var r = el.webkitRequestFullscreen(); return r && r.then ? r : new Promise(function (ok) { setTimeout(ok, 300); }); };
     // Some embedded browsers never settle the promise; give up after 4 s.
     return Promise.race([
-      el.requestFullscreen({ navigationUI: "hide" }),
+      request(),
       new Promise(function (_, reject) { setTimeout(function () { reject(new Error("timeout")); }, 4000); })
     ]).then(function () {
-      if (!document.fullscreenElement) throw new Error("not in full screen");
+      if (!fsElement()) throw new Error("not in full screen");
+      // Phones: keep it upright where the browser allows a lock (Android, in full screen).
+      if (MOBILE && window.screen && screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock("portrait-primary").catch(function () { /* not supported: rotation is still detected */ });
+      }
     });
   }
   function arm() {
@@ -653,7 +709,8 @@
     render();
   }
   var SECOND_MONITOR = "A second monitor is connected. Disconnect it (or ask your invigilator), then try again.";
-  var NO_FULLSCREEN = "This browser refused full screen. Use the lab browser, or ask your invigilator.";
+  var NO_FULLSCREEN = MOBILE ? "This browser refused full screen. Use Chrome on Android or Safari on iPhone, or ask your invigilator."
+    : "This browser refused full screen. Use the lab browser, or ask your invigilator.";
 
   // Mandatory warning: tick the box, enter full screen, the server records the acknowledgement.
   $("ack-box").addEventListener("change", function () { $("ack-btn").disabled = !$("ack-box").checked; });
@@ -667,6 +724,7 @@
       return api("POST", "/exam/api/ack/", { understood: true }).catch(function () { throw new Error("offline"); }).then(function (res) {
         btn.disabled = false;
         if (res._status === 401) return signedOut(res.message);
+        if (res.error === "camera_required") document.dispatchEvent(new CustomEvent("exam:camera-needed"));
         if (!res.ok) { $("ack-msg").textContent = res.message || "Not recorded. Try again."; return applyState(res); }
         $("ack-box").checked = false;
         btn.disabled = true;
@@ -709,6 +767,31 @@
     enterFullscreen().then(function () { $("ov-fullscreen").hidden = true; }).catch(function () {});
   });
 
+  // ------------------------------------------------------------------ mobile exam: camera (proctor.js)
+  if (MOBILE) {
+    document.addEventListener("proctor:state", function (e) { if (!finished) applyState(e.detail); });
+    document.addEventListener("proctor:ready", function () { proctorReady = true; render(); });
+  }
+
+  // ------------------------------------------------------------------ question list as a bottom sheet (phones)
+  function setNavOpen(open) {
+    var nav = $("navigator");
+    nav.classList.toggle("open", open);
+    $("nav-backdrop").hidden = !open;
+    $("nav-toggle").setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) { var cur = nav.querySelector('[aria-current="true"]') || nav.querySelector("button[data-pos]"); if (cur) cur.focus(); }
+  }
+  $("nav-toggle").addEventListener("click", function () { setNavOpen(!$("navigator").classList.contains("open")); });
+  $("nav-close").addEventListener("click", function () { setNavOpen(false); $("nav-toggle").focus(); });
+  $("nav-backdrop").addEventListener("click", function () { setNavOpen(false); });
+  $("nav").addEventListener("click", function (e) { if (e.target.closest("button[data-pos]")) setNavOpen(false); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && $("navigator").classList.contains("open")) setNavOpen(false); });
+
+  if (MOBILE && !fsSupported()) {
+    // iPhone Safari: no full screen to enter.
+    $("ack-btn").textContent = "Continue";
+    $("start-btn").textContent = "Continue";
+  }
   paintWatermark();
   render();
   refreshState(true).then(function () {

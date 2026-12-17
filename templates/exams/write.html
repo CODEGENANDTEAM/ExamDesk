@@ -1,21 +1,26 @@
 {% extends "base.html" %}{% load static ui %}
 {% block title %}{{ exam.title }}{% endblock %}
 {% block html_attrs %} data-theme-lock="light"{% endblock %}
-{% block body_class %}exam-body{% endblock %}
+{% block body_class %}exam-body{% if mobile %} mobile-exam{% endif %}{% endblock %}
 {% block body %}
 <div class="exam-app" id="exam"
      data-roll="{{ student.roll_no }}" data-name="{{ student.name }}"
-     data-agent="{{ agent_url }}" data-attest-interval="{{ attest_interval }}">
+     data-agent="{{ agent_url }}" data-attest-interval="{{ attest_interval }}"{% if mobile %}
+     data-mobile="1" data-proctor="{{ proctor_json }}"
+     data-mp-loader="{% static 'vendor/mediapipe/vision_wasm_internal.js' %}" data-mp-wasm="{% static 'vendor/mediapipe/vision_wasm_internal.wasm' %}"
+     data-mp-model="{% static 'vendor/mediapipe/face_landmarker.task' %}"{% endif %}>
   <header class="exam-header">
     <span class="brand" aria-hidden="true"></span>
     <div class="exam-title"><strong>{{ exam.title }}</strong><span>{{ exam.subject|default:"" }}{% if exam.subject %} · {% endif %}{{ attempt.total }} questions · {{ attempt.total_marks }} marks</span></div>
     <div class="right">
       <div class="trust" aria-label="Session security">
         <div class="trust-item"><span class="k">Student</span><span class="v">{% icon "check" %}<span class="mono">{{ student.roll_no }}</span></span></div>
-        <div class="trust-item pc"><span class="k">Lab PC</span><span class="v" id="trust-pc">{% icon "pc" %}<span>checking</span></span></div>
+        {% if mobile %}<div class="trust-item pc"><span class="k">Camera</span><span class="v" id="trust-cam">{% icon "camera" %}<span>checking</span></span></div>
+        {% else %}<div class="trust-item pc"><span class="k">Lab PC</span><span class="v" id="trust-pc">{% icon "pc" %}<span>checking</span></span></div>{% endif %}
         <div class="trust-item session"><span class="k">Session</span><span class="v" id="trust-session">{% icon "lock" %}<span>Active</span></span></div>
       </div>
       <span class="save-state" id="save-state" role="status" aria-live="polite">All answers saved</span>
+      {% if mobile %}<div class="selfview" id="selfview-box" data-state="off" role="img" aria-label="Your camera"><video id="selfview" playsinline muted autoplay disablepictureinpicture></video></div>{% endif %}
       <div class="timer" id="timer" role="timer" aria-label="Time left"><span class="k">Time left</span><span class="v" id="timer-value">--:--</span></div>
       <button class="btn primary" id="submit-btn" type="button">Submit</button>
     </div>
@@ -35,13 +40,15 @@
           <button class="btn" id="prev-btn" type="button">{% icon "chevron-left" %}Previous</button>
           <button class="btn ghost" id="clear-btn" type="button">Clear answer</button>
           <span class="hint" aria-hidden="true"><kbd>1</kbd>–<kbd>4</kbd> or <kbd>A</kbd>–<kbd>D</kbd> choose · <kbd>←</kbd> <kbd>→</kbd> move · <kbd>M</kbd> mark</span>
+          <button class="btn nav-toggle" id="nav-toggle" type="button" aria-controls="navigator" aria-expanded="false">{% icon "grid" %}<span id="nav-toggle-text">Questions</span></button>
           <button class="btn primary" id="next-btn" type="button">Next{% icon "chevron-right" %}</button>
         </div>
       </div>
     </section>
-    <aside class="navigator" aria-label="Question navigator">
+    <div class="nav-backdrop" id="nav-backdrop" hidden></div>
+    <aside class="navigator" id="navigator" aria-label="Question navigator">
       <div class="navigator-head">
-        <h2>Questions</h2>
+        <div class="navigator-title"><h2>Questions</h2><button class="icon-button nav-close" id="nav-close" type="button" aria-label="Close the question list">{% icon "x" %}</button></div>
         <div class="progress" aria-hidden="true"><span id="progress-bar"></span></div>
         <div class="nav-counts"><span><b id="count-answered">0</b>answered</span><span><b id="count-open">0</b>unanswered</span><span><b id="count-marked">0</b>for review</span></div>
       </div>
@@ -52,6 +59,54 @@
   </div>
 </div>
 
+{% if mobile %}
+<div class="overlay" id="ov-camera" hidden aria-labelledby="cam-title">
+  <div class="overlay-panel camera-panel">
+    <span class="eyebrow">{{ student.roll_no }} · {{ student.name }} · {{ exam.title }}</span>
+    <h1 id="cam-title">Camera check</h1>
+    <div class="camera-stage" id="cam-stage" data-state="off">
+      <video id="cam-preview" playsinline muted autoplay disablepictureinpicture aria-label="Your front camera"></video>
+      <span class="face-guide" aria-hidden="true"></span>
+      <span class="camera-msg" id="cam-msg" role="status" aria-live="polite">Your camera is off</span>
+    </div>
+    <ul class="ready-checks" aria-label="Camera checks">
+      <li><span>Front camera</span><span id="cc-camera" class="status muted">Off</span></li>
+      <li><span>Exactly one face</span><span id="cc-face" class="status muted">Waiting</span></li>
+      <li><span>Light and distance</span><span id="cc-light" class="status muted">Waiting</span></li>
+      <li id="cc-portrait-row" hidden><span>Phone upright (portrait)</span><span id="cc-portrait" class="status muted">Waiting</span></li>
+    </ul>
+    <details class="consent" open>
+      <summary>What is recorded, and for how long</summary>
+      <ul class="rule-list">
+        <li>Your front camera must stay on until you submit. Without it the examination cannot start, and questions pause while it is off.</li>
+        <li>Face tracking runs on this phone only. No video and no sound are recorded or sent.</li>
+        <li>ExamDesk receives proctoring events (for example: no face, another face, looking away, camera off, leaving the app) and a small, low-resolution photo every {{ proctor.snapshot }} seconds and at each violation.</li>
+        <li>Only staff of {{ exam.college.name }} can see the photos. They are deleted automatically {{ exam.snapshot_retention_days }} days after they are taken.</li>
+      </ul>
+    </details>
+    <label class="ack-check" id="consent-row"><input type="checkbox" id="consent-box"> I agree to camera proctoring for this examination</label>
+    <button class="btn primary lg block" id="cam-btn" type="button" disabled>Turn on camera</button>
+    <p class="field-error" id="cam-error" role="alert"></p>
+    <p class="help" id="cam-help">Hold the phone upright at eye level, about an arm's length away, with your face lit from the front.</p>
+  </div>
+</div>
+<div class="overlay" id="ov-camlost" hidden role="alertdialog" aria-labelledby="camlost-title" aria-describedby="camlost-text">
+  <div class="overlay-panel">
+    <span class="status danger">Camera off</span>
+    <h1 id="camlost-title">Turn your camera back on</h1>
+    <p id="camlost-text">Your examination is hidden while the camera is off. This has been recorded for your invigilator.</p>
+    <button class="btn primary lg block" id="camlost-btn" type="button">Turn camera on</button>
+    <p class="field-error" id="camlost-error" role="alert"></p>
+  </div>
+</div>
+<div class="overlay" id="ov-rotate" hidden role="alertdialog" aria-labelledby="rotate-title">
+  <div class="overlay-panel">
+    <span class="status warn">Portrait only</span>
+    <h1 id="rotate-title">Turn your phone upright</h1>
+    <p>Hold the phone in portrait. Staying sideways is recorded as a violation.</p>
+  </div>
+</div>
+{% endif %}
 <div class="overlay" id="ov-boot"><div class="overlay-panel"><p class="count" id="boot-text">Connecting to ExamDesk…</p></div></div>
 
 <div class="overlay" id="ov-waiting" hidden aria-labelledby="wait-title">
@@ -70,8 +125,9 @@
       <li><span>Full screen</span><span id="chk-fs" class="status muted">Checking</span></li>
       <li><span>Single monitor</span><span id="chk-mon" class="status muted">Checking</span></li>
       <li id="chk-pc-row" hidden><span>Lab PC</span><span id="chk-pc" class="status muted">Checking</span></li>
+      {% if mobile %}<li><span>Camera</span><span id="chk-cam" class="status muted">Checking</span></li>{% endif %}
     </ul>
-    <div class="notice info">{% icon "clock" %}<span>Please wait. Do not switch windows or close this page. One minute before the start you will be asked to read the examination rules and enter full screen.</span></div>
+    <div class="notice info">{% icon "clock" %}<span>Please wait. Do not switch {% if mobile %}apps{% else %}windows{% endif %} or close this page. One minute before the start you will be asked to read the examination rules and enter full screen{% if mobile %} (where your phone supports it){% endif %}.</span></div>
   </div>
 </div>
 
@@ -83,7 +139,7 @@
     <ul class="rule-list">{% for t in triggers %}<li>{{ t }}</li>{% endfor %}</ul>
     <ul class="consequences" data-normal>{% for r in rules %}<li>{{ r }}</li>{% endfor %}</ul>
     <ul class="consequences" data-final hidden>{% for r in final_rules %}<li>{{ r }}</li>{% endfor %}</ul>
-    <p class="help">Your invigilator sees every event live. Answers save automatically.</p>
+    <p class="help">Your invigilator sees every event live. Answers save automatically.{% if mobile %} Keep your face in view of the front camera; glancing down at the screen is fine.{% endif %}</p>
     <label class="ack-check"><input type="checkbox" id="ack-box"> I have read and understood</label>
     <button class="btn primary lg block" id="ack-btn" type="button" disabled>Enter full screen and continue</button>
     <p class="count" id="warn-clock" aria-live="polite"></p>
@@ -157,4 +213,6 @@
   <div class="dialog-actions"><button class="btn" type="button" id="submit-cancel">Go back</button><button class="btn primary" type="button" id="submit-confirm">Submit examination</button></div>
 </dialog>
 {% endblock %}
-{% block scripts %}<script src="{% static 'js/exam.js' %}"></script>{% endblock %}
+{% block scripts %}{% if mobile %}<script src="{% static 'vendor/mediapipe/vision_bundle.js' %}"></script>
+<script src="{% static 'js/proctor.js' %}"></script>{% endif %}
+<script src="{% static 'js/exam.js' %}"></script>{% endblock %}
