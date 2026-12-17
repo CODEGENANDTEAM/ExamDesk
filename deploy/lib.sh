@@ -45,7 +45,7 @@ dc() {
 env_get() {
   local key="$1"
   [ -f "$ENV_FILE" ] || return 0
-  grep -E "^${key}=" "$ENV_FILE" | tail -n1 | cut -d= -f2-
+  { grep -E "^${key}=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2-  # a missing key is "", not an error (set -e + pipefail)
 }
 
 rand_hex() { openssl rand -hex "$1"; }
