@@ -1,0 +1,49 @@
+{% extends "uploaddesk/student_base.html" %}{% load ui %}
+{% block title %}{{ assignment.title }}{% endblock %}
+{% block bar_right %}{% include "uploaddesk/_student_bar.html" %}{% endblock %}
+{% block content %}
+<div class="welcome"><span class="eyebrow">{{ assignment.college.name }} · {{ student.class_group.name|default:"" }}</span><h1>Hello, {{ student.name }}</h1></div>
+<section class="exam-hero" aria-labelledby="as-h">
+  <div>
+    <div class="cluster">{% if assignment.is_open %}<span class="status info live">Open</span>{% elif assignment.has_closed %}<span class="status muted">Closed</span>{% else %}<span class="status warn">Not open yet</span>{% endif %}<span class="muted small">{{ assignment.get_kind_display }}{% if assignment.subject %} · {{ assignment.subject }}{% endif %}</span></div>
+    <h1 id="as-h">{{ assignment.title }}</h1>
+    <p class="muted">Opens {{ assignment.opens_at|date:"D d M Y, h:i A" }} · closes <strong>{{ assignment.closes_at|date:"D d M Y, h:i A" }}</strong> IST · {{ assignment.accepted_text }} up to {{ max_mb }} MB{% if assignment.allow_resubmission %} · you may replace your file until it closes{% else %} · one upload only{% endif %}</p>
+  </div>
+</section>
+
+<div class="grid-main section">
+  <div class="stack">
+    {% if error %}<div class="notice error" role="alert">{% icon "alert" %}<span>{{ error }}</span></div>{% endif %}
+    {% if can_upload %}
+    <section class="panel" aria-labelledby="up-h"><div class="panel-head"><h2 id="up-h">{% if current %}Replace your file{% else %}Upload your file{% endif %}</h2><span class="meta">{{ assignment.accepted_text }}</span></div><div class="panel-body">
+      <form method="post" action="{% url 'upload_file' %}" enctype="multipart/form-data" class="stack" novalidate>{% csrf_token %}
+        <div class="field required">
+          <label for="file">Your document</label>
+          <label class="dropzone" data-dropzone>{% icon "upload" %}<strong>Drop a file here, or browse</strong><span class="help">{{ assignment.accepted_text }}, up to {{ max_mb }} MB. No .doc, no macros, no password-protected files.</span><span class="file-name" data-file-name></span><input type="file" name="file" id="file" accept="{{ accept }}" required></label>
+        </div>
+        <button class="btn primary lg" type="submit">{% icon "upload" %}{% if current %}Upload new version{% else %}Submit{% endif %}</button>
+      </form>
+    </div></section>
+    {% else %}<div class="notice info" role="status">{% icon "clock" %}<span>{{ why_not }}</span></div>{% endif %}
+
+    {% if assignment.instructions %}<section class="panel" aria-labelledby="in-h"><div class="panel-head"><h2 id="in-h">Instructions</h2></div><div class="panel-body"><p class="prewrap">{{ assignment.instructions }}</p></div></section>{% endif %}
+
+    {% if templates %}<section class="panel" aria-labelledby="tp-h"><div class="panel-head"><h2 id="tp-h">Starter files</h2><span class="meta">from your faculty</span></div><div class="panel-body">
+      <ul class="check-list">{% for t in templates %}<li><span>{{ t.original_name }}</span><a class="btn sm" href="{% url 'upload_template' t.pk %}">{% icon "download" %}Download</a></li>{% endfor %}</ul>
+    </div></section>{% endif %}
+  </div>
+  <aside class="panel" aria-labelledby="sub-h"><div class="panel-head"><h2 id="sub-h">Your submission</h2></div><div class="panel-body">
+    {% if current %}
+      <ul class="check-list">
+        <li><span>Status</span><span class="status ok">Received</span></li>
+        <li><span>Version</span><span>{{ current.version }}</span></li>
+        <li><span>Uploaded</span><span>{{ current.uploaded_at|date:"d M, h:i A" }}</span></li>
+        <li><span>Type</span><span>{{ current.kind|upper }}</span></li>
+        {% if current.needs_review %}<li><span>Text</span><span class="status warn">Checked by hand</span></li>{% endif %}
+      </ul>
+      <a class="btn block section-sm" href="{% url 'upload_receipt' current.pk %}">View receipt</a>
+      {% if history|length > 1 %}<p class="small muted section-sm">Earlier versions: {% for h in history %}{% if not h.is_current %}v{{ h.version }} ({{ h.uploaded_at|date:"d M, h:i A" }}){% if not forloop.last %}, {% endif %}{% endif %}{% endfor %}. Only the latest version counts.</p>{% endif %}
+    {% else %}<div class="empty compact">{% icon "upload" %}<strong>Nothing submitted yet</strong></div>{% endif %}
+  </div></aside>
+</div>
+{% endblock %}

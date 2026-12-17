@@ -13,6 +13,24 @@ WORKDIR /app
 COPY requirements/base.txt /tmp/requirements.txt
 RUN python -m pip install --no-cache-dir -r /tmp/requirements.txt
 
+# UploadDesk reworded-copy detection: the sentence-embedding model is baked into
+# the image here, at build time, so the running containers never download
+# anything and student text never leaves the server. all-MiniLM-L6-v2 (Apache-2.0),
+# int8-quantised ONNX export (Xenova/all-MiniLM-L6-v2) at a pinned revision, each
+# file SHA-256 checked by uploaddesk/model_manifest.py: about 23 MB, run on the CPU
+# by onnxruntime (in requirements; no torch). Its own cached layer: it is fetched
+# again only when the manifest changes.
+ENV UPLOADDESK_MODEL_DIR=/opt/uploaddesk-model
+COPY uploaddesk/model_manifest.py /tmp/model_manifest.py
+RUN python /tmp/model_manifest.py "$UPLOADDESK_MODEL_DIR" \
+    && chmod -R a+rX "$UPLOADDESK_MODEL_DIR" \
+    && rm /tmp/model_manifest.py
+
+# Uploaded documents live on the examdesk-uploads volume mounted here (the
+# image is read-only at run time); a named volume starts with this owner.
+RUN mkdir -p /data/uploads/files /data/uploads/tmp \
+    && chown -R examdesk:examdesk /data/uploads && chmod 0750 /data/uploads
+
 COPY --chown=examdesk:examdesk . /app
 # Static files are collected at build time (WhiteNoise serves them hashed and
 # compressed); DEBUG must be off so the manifest storage is used.

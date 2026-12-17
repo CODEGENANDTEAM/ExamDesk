@@ -9,3 +9,8 @@ cryptography==51.0.1
 whitenoise==6.12.0
 requests==2.34.2
 tzdata==2026.6
+# UploadDesk: document parsing and on-server copy detection (no torch)
+pypdf==7.4.1
+defusedxml==0.7.1
+numpy==2.5.5
+onnxruntime==1.32.0

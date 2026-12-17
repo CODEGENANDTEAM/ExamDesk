@@ -48,11 +48,14 @@ INSTALLED_APPS = [
     "accounts",
     "academics",
     "exams",
+    "uploaddesk",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "accounts.middleware.SecurityHeadersMiddleware",
+    # Before CommonMiddleware: picks the URLconf for uploaddesk.<domain>.
+    "uploaddesk.middleware.UploadDeskHostMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -233,6 +236,37 @@ SIGNIN_RATE_PER_IP = (30, 300)  # 30 attempts per 5 minutes per IP
 SIGNIN_RATE_PER_ROLL = (8, 300)  # 8 attempts per 5 minutes per college roll number
 LOGIN_RATE_PER_IP = (20, 300)
 
+# ------------------------------------------------------------------ UploadDesk
+# Document submissions with copy detection (uploaddesk/). Students use their own
+# host (e.g. uploaddesk.codexonic.cloud), served by this same app: requests for a
+# host in UPLOADDESK_HOSTS get uploaddesk/urls_public.py. Every host must also be in
+# DJANGO_ALLOWED_HOSTS. Empty (local development): the student pages are at /upload/.
+UPLOADDESK_HOSTS = [h.lower() for h in env_list("UPLOADDESK_HOSTS")]
+# Uploaded files: outside the (read-only) image, on the uploads volume in production.
+MEDIA_ROOT = Path(os.getenv("UPLOADDESK_MEDIA_ROOT", str(BASE_DIR / "media")))
+# No MEDIA_URL route: files are only served through permission-checked views.
+FILE_UPLOAD_TEMP_DIR = os.getenv("UPLOADDESK_TEMP_DIR") or None
+FILE_UPLOAD_PERMISSIONS = 0o640
+UPLOADDESK_MAX_BYTES = int(os.getenv("UPLOADDESK_MAX_BYTES", str(20 * 1024 * 1024)))
+UPLOADDESK_PARSE_TIMEOUT = int(os.getenv("UPLOADDESK_PARSE_TIMEOUT", "30"))  # seconds per file
+UPLOADDESK_PARSE_ISOLATE = env_bool("UPLOADDESK_PARSE_ISOLATE", True)  # parse in a child process
+# Embeddings for reworded-copy detection: "auto" (ONNX model when present, else
+# lexical), "onnx" (required) or "lexical". See uploaddesk/embeddings.py.
+UPLOADDESK_EMBEDDING = os.getenv("UPLOADDESK_EMBEDDING", "auto").strip().lower()
+UPLOADDESK_MODEL_DIR = os.getenv("UPLOADDESK_MODEL_DIR", str(BASE_DIR / ".model-cache"))
+UPLOADDESK_EMBED_THREADS = int(os.getenv("UPLOADDESK_EMBED_THREADS", "2"))
+UPLOADDESK_LEXICAL_THRESHOLD = 0.6
+UPLOADDESK_SIGNIN_RATE_PER_IP = (40, 300)
+UPLOADDESK_SIGNIN_RATE_PER_ROLL = (8, 300)
+# AxonDesk "barred from submissions" lookup (see uploaddesk/integrity.py).
+AXONDESK_INTEGRITY_URL = os.getenv("AXONDESK_INTEGRITY_URL", f"{AXONDESK_ISSUER}/api/v1/integrity/barred/")
+AXONDESK_INTEGRITY_TOKEN = os.getenv("AXONDESK_INTEGRITY_TOKEN", "")
+UPLOADDESK_INTEGRITY_FAIL_MODE = os.getenv("UPLOADDESK_INTEGRITY_FAIL_MODE", "closed").strip().lower()
+UPLOADDESK_INTEGRITY_CACHE_SECONDS = int(os.getenv("UPLOADDESK_INTEGRITY_CACHE_SECONDS", "60"))
+UPLOADDESK_INTEGRITY_DOWN_CACHE_SECONDS = int(os.getenv("UPLOADDESK_INTEGRITY_DOWN_CACHE_SECONDS", "20"))
+if UPLOADDESK_INTEGRITY_FAIL_MODE not in ("open", "closed"):
+    raise ImproperlyConfigured("UPLOADDESK_INTEGRITY_FAIL_MODE must be 'open' or 'closed'")
+
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 LOGGING = {
     "version": 1,
@@ -250,3 +284,5 @@ if TESTING:
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
     LOGGING["loggers"]["django.request"]["level"] = "CRITICAL"
     LOGGING["loggers"]["examdesk"]["level"] = "CRITICAL"
+    # Parse uploads in-process (fast); the child-process path has its own tests.
+    UPLOADDESK_PARSE_ISOLATE = False

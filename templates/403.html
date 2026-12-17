@@ -4,5 +4,5 @@
   <div class="code">ERROR 403</div>
   <h1>Not allowed</h1>
   <p class="t-lede">You do not have access to this page. If you think you should, ask your college administrator.</p>
-  <div class="cluster"><a class="btn primary" href="{% url 'home' %}">Go to the start page</a><a class="btn" href="{% url 'exam_signin' %}">Student sign-in</a></div>
+  {% url 'home' as home_url %}{% url 'exam_signin' as exam_url %}{% url 'upload_signin' as upload_url %}<div class="cluster">{% if request.uploaddesk %}<a class="btn primary" href="{{ upload_url }}">Submit a document</a>{% else %}<a class="btn primary" href="{{ home_url }}">Go to the start page</a><a class="btn" href="{{ exam_url }}">Student sign-in</a>{% endif %}</div>
 </div>{% endblock %}

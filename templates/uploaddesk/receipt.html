@@ -1,0 +1,21 @@
+{% extends "uploaddesk/student_base.html" %}{% load ui %}
+{% block title %}Submission receipt{% endblock %}
+{% block main_class %}student-main narrow{% endblock %}
+{% block bar_right %}{% include "uploaddesk/_student_bar.html" %}{% endblock %}
+{% block content %}
+<div class="auth-head"><span class="eyebrow">{{ assignment.title }} · {{ student.roll_no }}</span><h1>Submission received</h1></div>
+<div class="stack">
+  <section class="receipt" aria-label="Submission receipt">
+    <dl class="kv">
+      <dt>Received</dt><dd>{{ sub.uploaded_at|date:"d M Y, h:i:s A" }} IST</dd>
+      <dt>Student</dt><dd>{{ student.name }} ({{ student.roll_no }})</dd>
+      <dt>Version</dt><dd>{{ sub.version }}{% if not sub.is_current %} (replaced by a later upload){% endif %}</dd>
+      <dt>File</dt><dd>{{ sub.kind|upper }} · {{ sub.size|filesizeformat }}{% if sub.pages %} · {{ sub.pages }} page{{ sub.pages|pluralize }}{% endif %} · {{ sub.word_count }} words read</dd>
+      <dt>SHA-256</dt><dd class="mono hash">{{ sub.sha256 }}</dd>
+    </dl>
+    <p class="help">The SHA-256 fingerprint identifies exactly this file. Keep this page (or note the first and last characters) as proof of what you submitted and when.</p>
+  </section>
+  {% if sub.needs_review %}<div class="notice warning" role="status">{% icon "alert" %}<span>{% if sub.text_status == "scanned" %}This PDF looks scanned (pictures of pages, no text). It is accepted and will be checked by your faculty by hand. If you have the original document, upload that instead.{% else %}No text could be read from this file. It is accepted and will be checked by your faculty by hand.{% endif %}</span></div>{% endif %}
+  <a class="btn block" href="{% url 'upload_home' %}">Back to the submission</a>
+</div>
+{% endblock %}

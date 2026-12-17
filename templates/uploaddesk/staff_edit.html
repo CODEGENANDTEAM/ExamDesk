@@ -1,0 +1,50 @@
+{% extends "staff_base.html" %}{% load ui %}
+{% block title %}{% if assignment %}Edit submission{% else %}New submission{% endif %}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="titles">
+  <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{% url 'upload_list' %}">Submissions</a><span class="sep">/</span><span>{% if assignment %}{{ assignment.title }}{% else %}New{% endif %}</span></nav>
+  <h1>{% if assignment %}Edit submission{% else %}New submission{% endif %}</h1>
+  <p class="t-subtitle">Students upload Word (.docx) or PDF; every file is compared with the others by its content on this server. Times are India Standard Time.</p></div></div>
+<form method="post" class="form wide" novalidate>{% csrf_token %}
+  {% if form.non_field_errors %}<div class="notice error" role="alert">{% icon "alert" %}<div class="body">{% for e in form.non_field_errors %}<span>{{ e }}</span>{% endfor %}</div></div>{% endif %}
+  <div class="form-grid">
+    {% with field=form.title wide=1 %}{% include "_field.html" %}{% endwith %}
+    {% with field=form.kind %}{% include "_field.html" %}{% endwith %}
+    {% with field=form.subject %}{% include "_field.html" %}{% endwith %}
+    {% with field=form.instructions %}{% include "_field.html" %}{% endwith %}
+  </div>
+  <section class="form-section"><h2>Window</h2>
+    <div class="form-grid">
+      {% with field=form.opens_at %}{% include "_field.html" %}{% endwith %}
+      {% with field=form.closes_at %}{% include "_field.html" %}{% endwith %}
+    </div>
+  </section>
+  <section class="form-section"><h2>Who and what</h2>
+    {% with field=form.classes %}{% include "_field.html" %}{% endwith %}
+    <div class="stack">
+      {% with field=form.accept_docx %}{% include "_field.html" %}{% endwith %}
+      {% with field=form.accept_pdf %}{% include "_field.html" %}{% endwith %}
+      {% with field=form.allow_resubmission %}{% include "_field.html" %}{% endwith %}
+      {% with field=form.contains_code %}{% include "_field.html" %}{% endwith %}
+    </div>
+  </section>
+  <section class="form-section"><h2>Copy detection</h2>
+    <p class="muted small">A pair is flagged when any one score reaches its threshold. Starter files you add later, and content found in many submissions, are never counted. The defaults suit most classes.</p>
+    <div class="form-grid">
+      {% with field=form.exact_threshold %}{% include "_field.html" %}{% endwith %}
+      {% with field=form.reworded_threshold %}{% include "_field.html" %}{% endwith %}
+      {% with field=form.passage_similarity %}{% include "_field.html" %}{% endwith %}
+      {% with field=form.code_threshold %}{% include "_field.html" %}{% endwith %}
+      {% with field=form.common_share %}{% include "_field.html" %}{% endwith %}
+    </div>
+    <div class="stack">{% with field=form.compare_earlier_batches %}{% include "_field.html" %}{% endwith %}</div>
+  </section>
+  <section class="form-section"><h2>Integrity</h2>
+    <div class="stack">
+      {% with field=form.check_axondesk %}{% include "_field.html" %}{% endwith %}
+      {% with field=form.refuse_examdesk_cheaters %}{% include "_field.html" %}{% endwith %}
+    </div>
+  </section>
+  <div class="form-actions"><button class="btn primary" type="submit">Save</button><a class="btn ghost" href="{% if assignment %}{% url 'upload_detail' assignment.pk %}{% else %}{% url 'upload_list' %}{% endif %}">Cancel</a></div>
+</form>
+{% endblock %}

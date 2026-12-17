@@ -158,6 +158,85 @@ auto-submit for violations (see above).
   Network Access rules may prompt. Allow it once per lab image, or set the Chrome
   policy `LocalNetworkAccessAllowedForUrls` to `https://examdesk.codexonic.cloud`.
 
+## UploadDesk: document submissions with copy detection
+
+A module of ExamDesk (`uploaddesk/`) on its own domain, **uploaddesk.codexonic.cloud**.
+Same colleges, classes, students and staff logins; everything runs on our server and
+student documents never leave it (no external AI service).
+
+- **Faculty** (ExamDesk staff area, **UploadDesk → Submissions**, `/staff/uploads/`) create a
+  submission for classes: assignment or practical examination, instructions, open/close
+  time, Word and/or PDF, re-submission until close on/off, "practical (contains code)",
+  thresholds, starter/template files (their content never counts as copying). Publishing
+  issues a 6-character code. The results page ranks flagged pairs; **Compare** shows both
+  documents side by side with matched passages highlighted and numbered (exact copy /
+  reworded / code structure) and a review (reviewed, confirmed copying, false positive,
+  note). CSV export; every action in the audit log as a sentence.
+- **Students** open `https://uploaddesk.codexonic.cloud/`, sign in with the submission
+  code + roll number + student ID, and upload **.docx or PDF only** (20 MB). The receipt
+  shows the SHA-256 of the file and the time; replacing the file is allowed until close
+  if faculty allow it (the latest version is the one checked).
+- **Validation** (`uploaddesk/files.py`): the type comes from the bytes, not the name (a
+  mismatching extension is refused); refused: `.doc`/OLE (also password-protected Word),
+  `.docm`/macros (`vbaProject.bin`, macro content types), Word templates, encrypted PDFs,
+  zip bombs (member count, declared sizes and ratios checked before decompressing, every
+  read capped), XML with DTD/entities (defusedxml). Parsing runs in a child process with
+  a 30 s limit (and a memory limit on Linux). Image-only (scanned) PDFs are accepted and
+  marked "needs manual review"; there is no OCR.
+- **Copy detection** (`uploaddesk/similarity.py`, content only; file names and metadata
+  are never read):
+  - *Exact copy*: winnowing fingerprints (5-word shingles, window 4) of normalised text;
+    score = share of the smaller document's fingerprints found in the other. Default flag
+    at **25 %** (and at least 8 shared fingerprints).
+  - *Reworded*: passages (sentence windows of about 25 to 90 words) embedded with
+    **all-MiniLM-L6-v2** (int8 ONNX, 23 MB, onnxruntime on the CPU, tokenizer in plain
+    Python; no torch). Two passages match at cosine **≥ 0.80**; score = share of a
+    document's passages that match without being exact copies. Default flag at **30 %**.
+    Embeddings are stored per submission; each upload is compared with every earlier
+    submission (and, optionally, earlier batches of the same subject).
+  - *Code* (practicals): code blocks are detected (monospaced runs in Word plus a line
+    classifier), tokenised with identifiers → `V`, strings → `S`, numbers → `N`, comments,
+    spacing and `#include`/`import` lines dropped (keywords and standard names kept), and
+    winnowed (12 tokens, window 6), so renamed variables and reformatting still match.
+    Default flag at **40 %**.
+  - *Expected content is ignored*: (a) anything in the starter/template files; (b) text,
+    passages or code present in **≥ 40 %** of the submissions (from 5 submissions on), e.g.
+    the standard functions every correct program uses; (c) shared code runs shorter than
+    24 tokens (single standard calls).
+  - Checks run in the **`uploaddesk-worker`** container (`manage.py uploaddesk_worker`, a
+    DB-backed job table), never in the request; the results page shows live progress.
+    When a submission closes, everything is checked once more against the full set.
+- **Barred students** (`uploaddesk/integrity.py`): at sign-in and upload ExamDesk asks
+  AxonDesk (`POST {AXONDESK_INTEGRITY_URL}`, `Authorization: Bearer
+  {AXONDESK_INTEGRITY_TOKEN}`, body `{"tenant", "roll"}`, for each of the college's
+  AxonDesk tenants) whether the roll number is barred from submissions; barred students
+  are refused with a clear message and the refusal is audit-logged with AxonDesk's
+  reason. Optionally (per submission) students ExamDesk auto-submitted for violations are
+  refused too. **Unreachable AxonDesk = refused (fail-closed)** by default, with answers
+  cached 60 s and outages 20 s: otherwise a barred student could upload simply while
+  AxonDesk is down, while an honest student only waits a minute. Set
+  `UPLOADDESK_INTEGRITY_FAIL_MODE=open` during a planned AxonDesk outage. With no AxonDesk
+  tenant on the college or no token, the AxonDesk check is skipped.
+- **Host routing** (`uploaddesk/middleware.py`): requests for a host in `UPLOADDESK_HOSTS`
+  use `uploaddesk/urls_public.py` (student pages and health checks only; staff pages are
+  404 there). `/upload/` on the ExamDesk host redirects to it. Cookies are host-only
+  (`__Host-` prefix), so the two sites never share a session.
+
+### Adding uploaddesk.codexonic.cloud to the VPS
+
+1. DNS: an **A record `uploaddesk` → `187.4.218.249`** (the same IP as `examdesk`).
+2. On the server: `cd /opt/examdesk && sudo deploy/update.sh` (adds the
+   `uploaddesk-worker` service and the `examdesk-uploads` volume; the image now includes
+   the 23 MB model), then `sudo deploy/add-uploaddesk.sh uploaddesk.codexonic.cloud`.
+   That records `UPLOADDESK_DOMAIN`, extends `DJANGO_ALLOWED_HOSTS` and
+   `DJANGO_CSRF_TRUSTED_ORIGINS`, creates `AXONDESK_INTEGRITY_TOKEN` if missing, restarts the
+   containers, writes `/etc/caddy/sites/uploaddesk.caddy` (25 MB request limit; see
+   `deploy/uploaddesk.caddy.example`), reloads Caddy and checks the site.
+3. Put the same `AXONDESK_INTEGRITY_TOKEN` value in AxonDesk's `deploy/.env.production`
+   and restart AxonDesk (its "Integrity API" section). Local development needs nothing:
+   the student pages are at `/upload/`; run `python manage.py uploaddesk_fetch_model` once
+   for the reworded-copy model and `python manage.py uploaddesk_worker --loop 5` for checks.
+
 ## Local development
 
 Windows (PowerShell) or any shell with Python 3.13:
@@ -285,6 +364,10 @@ file `/etc/caddy/sites/examdesk.caddy`. AxonDesk publishes its web container on
 | `AXONDESK_ISSUER` (`https://axondesk.codexonic.cloud`), `AXONDESK_JWKS_URL` | Attestation verification |
 | `EXAMDESK_SUPERUSER(_PASSWORD)`, `EXAMDESK_ADMIN_USER`, `EXAMDESK_ADMIN_PASSWORD` | First-run accounts |
 | `SCHEDULER_INTERVAL_SECONDS` (15) | Server-side auto-submit sweep |
+| `UPLOADDESK_DOMAIN` | UploadDesk host (becomes `UPLOADDESK_HOSTS`); set by `deploy/add-uploaddesk.sh` |
+| `AXONDESK_INTEGRITY_TOKEN`, `AXONDESK_INTEGRITY_URL` | Barred-from-submissions lookup in AxonDesk (same token on both sides) |
+| `UPLOADDESK_INTEGRITY_FAIL_MODE` (`closed`) | `open` lets uploads through while AxonDesk cannot be reached |
+| `UPLOADDESK_WORKER_CPUS` (2), `UPLOADDESK_WORKER_MEMORY` (1536m), `UPLOADDESK_EMBED_THREADS` (2) | Copy-check worker limits |
 
 The compose file also sets `DJANGO_DEBUG=false` and `EXAMDESK_TRUST_PROXY=true`.
 Containers run read-only, as a non-root user, with all capabilities dropped.
@@ -325,6 +408,7 @@ software sees the phone under the desk.
 accounts/   College (tenant), staff users, audit log, settings, security headers
 academics/  classes, students, topics, questions; CSV/XLSX/Google Sheets import
 exams/      exams, attempts, randomisation, policy, attestation, monitor, student API
+uploaddesk/ document submissions: upload validation, extraction, copy detection, worker
 templates/  server-rendered pages        static/  CSS, vanilla JS, brand mark
 deploy/     install/update/backup/restore/status scripts for the shared VPS
 ```

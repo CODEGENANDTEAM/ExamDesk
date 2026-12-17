@@ -1,0 +1,27 @@
+{% extends "staff_base.html" %}{% load ui %}
+{% block title %}Submissions{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="titles"><span class="eyebrow">UploadDesk · {{ college.name }}</span><h1>Submissions</h1>
+    <p class="t-subtitle">Assignments and practical examinations submitted as Word or PDF, checked for copying by content on this server. Students upload at <a href="{{ public_url }}">{{ public_url }}</a>.</p></div>
+  <div class="actions"><a class="btn primary" href="{% url 'upload_new' %}">{% icon "plus" %}New submission</a></div>
+</div>
+<form class="toolbar" method="get" role="search">
+  <div class="field grow"><label for="q">Search</label><div class="input-icon">{% icon "search" %}<input id="q" type="search" name="q" value="{{ q }}" placeholder="Title, code or class" autocomplete="off"></div></div>
+  <button class="btn" type="submit">Apply</button>{% if q %}<a class="btn ghost" href="?">Clear</a>{% endif %}
+  <span class="count">{{ page.paginator.count }} submission{{ page.paginator.count|pluralize }}</span>
+</form>
+<div class="table-wrap"><table class="table responsive">
+  <thead><tr><th>Submission</th><th>Window (IST)</th><th>Status</th><th>Code</th><th class="num">Received</th><th class="num">Flagged pairs</th><th><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>{% for r in page %}{% with a=r.a phase=r.phase %}<tr>
+    <td data-label="Submission"><a class="row-link" href="{% url 'upload_detail' a.pk %}">{{ a.title }}</a><span class="sub">{{ a.get_kind_display }}{% if a.contains_code %} · code{% endif %} · {{ a.subject|default:"No subject" }} · {% for c in a.classes.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span></td>
+    <td data-label="Window" class="nowrap">{{ a.opens_at|date:"d M, H:i" }}<span class="sub">to {{ a.closes_at|date:"d M Y, H:i" }}</span></td>
+    <td data-label="Status">{% include "uploaddesk/_phase.html" %}</td>
+    <td data-label="Code">{% if a.code %}<span class="code-chip">{{ a.code }}</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+    <td data-label="Received" class="num">{{ a.n_subs }}</td>
+    <td data-label="Flagged pairs" class="num">{% if a.n_flagged %}<span class="status danger">{{ a.n_flagged }}</span>{% else %}0{% endif %}</td>
+    <td class="actions"><div class="cluster"><a class="btn sm{% if a.n_flagged %} primary{% endif %}" href="{% url 'upload_results' a.pk %}">Results</a></div></td>
+  </tr>{% endwith %}{% empty %}<tr><td colspan="7"><div class="empty">{% icon "upload" %}<strong>{% if q %}No submission matches{% else %}No submissions yet{% endif %}</strong><p>Create one for a class, publish it and give students the code.</p><div class="cluster"><a class="btn sm primary" href="{% url 'upload_new' %}">New submission</a></div></div></td></tr>{% endfor %}</tbody>
+</table></div>
+{% include "_pager.html" %}
+{% endblock %}

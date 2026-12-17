@@ -23,6 +23,14 @@ x-app-environment: &app-environment
   EXAMDESK_ADMIN_USER: ${EXAMDESK_ADMIN_USER:-admin}
   EXAMDESK_ADMIN_PASSWORD: ${EXAMDESK_ADMIN_PASSWORD:-}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  # UploadDesk (document submissions with copy detection), served on its own host.
+  UPLOADDESK_HOSTS: ${UPLOADDESK_DOMAIN:-}
+  UPLOADDESK_MEDIA_ROOT: /data/uploads/files
+  UPLOADDESK_TEMP_DIR: /data/uploads/tmp
+  UPLOADDESK_EMBEDDING: ${UPLOADDESK_EMBEDDING:-onnx}
+  AXONDESK_INTEGRITY_URL: ${AXONDESK_INTEGRITY_URL:-https://axondesk.codexonic.cloud/api/v1/integrity/barred/}
+  AXONDESK_INTEGRITY_TOKEN: ${AXONDESK_INTEGRITY_TOKEN:-}
+  UPLOADDESK_INTEGRITY_FAIL_MODE: ${UPLOADDESK_INTEGRITY_FAIL_MODE:-closed}
 
 x-app-service: &app-service
   build:
@@ -88,6 +96,8 @@ services:
   web:
     <<: *app-service
     command: ["web"]
+    volumes:
+      - examdesk-uploads:/data/uploads
     ports:
       - "${EXAMDESK_BIND_ADDRESS:-127.0.0.1}:${EXAMDESK_PORT:-8100}:8000"
     depends_on:
@@ -109,6 +119,23 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  uploaddesk-worker:
+    <<: *app-service
+    command: ["worker"]
+    volumes:
+      - examdesk-uploads:/data/uploads
+    environment:
+      <<: *app-environment
+      UPLOADDESK_WORKER_INTERVAL: ${UPLOADDESK_WORKER_INTERVAL:-5}
+      UPLOADDESK_EMBED_THREADS: ${UPLOADDESK_EMBED_THREADS:-2}
+    # Copy checks are CPU work; keep them from starving the exam web server.
+    cpus: ${UPLOADDESK_WORKER_CPUS:-2}
+    mem_limit: ${UPLOADDESK_WORKER_MEMORY:-1536m}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
+  examdesk-uploads:
   examdesk-postgres:
   examdesk-redis:

@@ -1,0 +1,3 @@
+{% load ui %}<section class="panel"><div class="panel-head"><h2>{{ sub.student.name }}</h2><span class="meta mono">{{ sub.student.roll_no }} · v{{ sub.version }} · {{ sub.uploaded_at|date:"d M H:i" }}{% if sub.assignment_id != a.pk %} · {{ sub.assignment.title }}{% endif %} · <a href="{% url 'upload_submission_file' a.pk sub.pk %}">file</a></span></div>
+  <div class="doc-text{% if a.contains_code %} code-heavy{% endif %}" tabindex="0" aria-label="Text of {{ sub.student.name }}'s submission">{% for s in segs %}{% if s.kind %}<mark class="m-{{ s.kind }}"><sup>{{ s.n }}</sup>{{ s.text }}</mark>{% else %}{{ s.text }}{% endif %}{% endfor %}</div>
+</section>
