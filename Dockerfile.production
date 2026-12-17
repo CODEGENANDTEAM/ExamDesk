@@ -36,6 +36,7 @@ COPY --chown=examdesk:examdesk . /app
 # compressed); DEBUG must be off so the manifest storage is used.
 RUN DJANGO_DEBUG=false DJANGO_SECRET_KEY=build-only DJANGO_ALLOWED_HOSTS=localhost \
       python manage.py collectstatic --noinput -v0 \
+    && chmod -R a+rX /app/staticfiles \
     && chmod 0555 /app/scripts/docker_entrypoint.sh
 
 USER examdesk

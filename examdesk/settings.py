@@ -160,7 +160,11 @@ STORAGES = {
             "django.contrib.staticfiles.storage.StaticFilesStorage"
             if DEBUG
             else "whitenoise.storage.CompressedManifestStaticFilesStorage"
-        )
+        ),
+        # World-readable on purpose: FILE_UPLOAD_PERMISSIONS (0o640, for uploaded student
+        # documents) would otherwise also apply to collectstatic, which runs as root at image
+        # build time, and the web process (user examdesk) could not read staticfiles.json.
+        "OPTIONS": {"file_permissions_mode": 0o644, "directory_permissions_mode": 0o755},
     },
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
