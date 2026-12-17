@@ -9,6 +9,24 @@
 
   var root = document.getElementById("exam");
   if (!root) return;
+
+  // The visible height, measured. Android browsers often report 100vh / 100dvh taller than what
+  // is on screen (address bar, system navigation bar, older Chrome or in-app browsers), so the
+  // bottom bar with Next / Previous ended up below the screen there while iPhones were fine.
+  // --exam-vh is the real visible height; the CSS uses it before 100dvh.
+  function setVisibleHeight() {
+    var vv = window.visualViewport;
+    var h = Math.round(vv ? vv.height : window.innerHeight);
+    if (h > 0) document.documentElement.style.setProperty("--exam-vh", h + "px");
+    // Phones: the Next / Previous bar is fixed to the bottom; keep the question clear of it.
+    var foot = root.querySelector(".q-foot");
+    if (foot && foot.offsetHeight) document.documentElement.style.setProperty("--qfoot-h", foot.offsetHeight + "px");
+  }
+  setVisibleHeight();
+  window.addEventListener("resize", setVisibleHeight);
+  window.addEventListener("orientationchange", function () { setTimeout(setVisibleHeight, 250); });
+  document.addEventListener("fullscreenchange", function () { setTimeout(setVisibleHeight, 100); });
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", setVisibleHeight);
   var csrf = document.querySelector('meta[name="csrf-token"]').getAttribute("content");
   var ROLL = root.getAttribute("data-roll");
   var NAME = root.getAttribute("data-name");
