@@ -63,6 +63,7 @@ ADMIN_ACTIONS = {
     "attempt.extend": ("Extended time", "info"),
     "attempt.force_submit": ("Force submit", "accent"),
     "attempt.recovery_code": ("Recovery code issued", "accent"),
+    "attempt.proctoring_view": ("Viewed camera snapshots", "muted"),
     "audit.export": ("Audit log exported", "muted"),
 }
 
@@ -84,7 +85,7 @@ def student_tone(event) -> str:
         return "success"
     if kind in (E.Kind.AUTO_SUBMIT, E.Kind.FINAL_SUBMIT):
         return "accent"
-    if kind in (E.Kind.SIGNIN_REFUSED, E.Kind.WARNING_ACK_LATE, E.Kind.FINAL_WARNING_ACK):
+    if kind in (E.Kind.SIGNIN_REFUSED, E.Kind.WARNING_ACK_LATE, E.Kind.FINAL_WARNING_ACK, E.Kind.CAMERA_LOST):
         return "info"
     return "muted"
 
@@ -214,6 +215,7 @@ ADMIN_OUTCOME = {
     "staff.activate": "Account can sign in again",
     "labpc.authorise": "PC may sit examinations",
     "labpc.revoke": "PC refused at sign-in while authorised-only is on",
+    "attempt.proctoring_view": "Camera snapshots and the proctoring timeline were shown",
 }
 
 
@@ -282,6 +284,11 @@ def describe_admin(e, look: _Lookups) -> dict:
         sentence, target = f"{actor} signed in to ExamDesk", target or (e.actor.username if e.actor else "")
     elif e.action == "audit.export":
         sentence = f"{actor} exported the {target or 'audit'} log as CSV"
+    elif e.action == "attempt.proctoring_view":
+        who = f"{student.name} ({student.roll_no})" if student is not None else d.get("roll_no", "a student")
+        sentence = f"{actor} viewed the camera snapshots of {who}"
+        if isinstance(d.get("snapshots"), int):
+            outcome = f"{d['snapshots']} snapshot(s) and the proctoring timeline were shown"
     else:
         sentence = f"{actor}: {label[:1].lower() + label[1:]}" + (f" ({target})" if target else "")
     fields = [("Action code", e.action)] + [(k.replace("_", " ").capitalize(), _fmt_value(v)) for k, v in d.items()]
@@ -343,12 +350,25 @@ def describe_student(ev, look: _Lookups, extras: dict) -> dict:
     elif ev.kind == E.Kind.RECOVERY_FAILED:
         sentence = f"{actor} entered a wrong recovery code"
         outcome = detail
+    elif ev.kind == E.Kind.CAMERA_CONSENT:
+        sentence = f"{actor} agreed to camera proctoring and turned on the front camera"
+        outcome = detail[:1].upper() + detail[1:] if detail else "Camera on"
+    elif ev.kind == E.Kind.CAMERA_CHECK:
+        sentence = f"{actor} passed the camera face check"
+        outcome = detail[:1].upper() + detail[1:] if detail else "Face visible"
+    elif ev.kind == E.Kind.CAMERA_LOST:
+        sentence = f"{actor}'s camera stopped sending video"
+        reason = detail
+        outcome = "Recorded for the invigilator; questions pause until the camera is back"
     else:
         sentence = f"{actor}: {label.lower()}"
         outcome = detail
     origin = ev.ip or ""
     if attempt is not None:
-        pc = f"lab PC {attempt.pc_host} (verified)" if attempt.device_verified and attempt.pc_host else ("lab PC not verified" if exam.college.requires_attestation else "")
+        if exam.mobile_proctored:
+            pc = f"phone ({attempt.pc_host}, not verified)" if attempt.pc_host else "phone"
+        else:
+            pc = f"lab PC {attempt.pc_host} (verified)" if attempt.device_verified and attempt.pc_host else ("lab PC not verified" if exam.requires_attestation else "")
         if pc:
             origin = f"{origin} · {pc}" if origin else pc
     fields = [("Event", ev.kind + (":" + ev.subkind if ev.subkind else "")), ("Stored detail", detail), ("Examination", target),

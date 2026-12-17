@@ -17,7 +17,10 @@ class DateTimeLocalInput(forms.DateTimeInput):
 class ExamForm(forms.ModelForm):
     class Meta:
         model = Exam
-        fields = ["title", "subject", "classes", "topics", "num_questions", "marks_per_question", "duration_minutes", "starts_at", "ends_at"]
+        fields = [
+            "title", "subject", "classes", "topics", "num_questions", "marks_per_question", "duration_minutes", "starts_at", "ends_at",
+            "mobile_proctored", "mobile_any_network", "snapshot_retention_days",
+        ]
         widgets = {
             "classes": forms.CheckboxSelectMultiple,
             "topics": forms.CheckboxSelectMultiple,
@@ -27,6 +30,8 @@ class ExamForm(forms.ModelForm):
             "num_questions": forms.NumberInput(attrs={"min": 1, "list": "question-counts", "inputmode": "numeric", "data-marks-n": ""}),
             "marks_per_question": forms.NumberInput(attrs={"min": 1, "max": 10, "inputmode": "numeric", "data-marks-each": ""}),
             "duration_minutes": forms.NumberInput(attrs={"min": 1, "max": 600, "inputmode": "numeric"}),
+            "mobile_proctored": forms.CheckboxInput(attrs={"class": "switch", "data-mobile-toggle": ""}),
+            "mobile_any_network": forms.CheckboxInput(attrs={"class": "switch"}),
         }
         labels = {
             "num_questions": "Questions per student",
@@ -51,6 +56,8 @@ class ExamForm(forms.ModelForm):
         self.fields["subject"].empty_label = "No subject (whole bank)"
         self.fields["marks_per_question"].required = False
         self.fields["marks_per_question"].initial = 1
+        # Older forms (and API clients) post no retention: keep the model default.
+        self.fields["snapshot_retention_days"].required = False
         self.fields["topics"].queryset = Topic.objects.filter(college=college)
         self.fields["starts_at"].input_formats = ["%Y-%m-%dT%H:%M"]
         self.fields["ends_at"].input_formats = ["%Y-%m-%dT%H:%M"]
@@ -68,6 +75,8 @@ class ExamForm(forms.ModelForm):
             data["marks_per_question"] = mpq = 1
         if mpq is not None and not 1 <= mpq <= 10:
             self.add_error("marks_per_question", "1 to 10 marks per question.")
+        if not data.get("snapshot_retention_days"):
+            data["snapshot_retention_days"] = Exam._meta.get_field("snapshot_retention_days").default
         duration = data.get("duration_minutes")
         if duration is not None and not 1 <= duration <= 600:
             raise ValidationError("Duration must be 1 to 600 minutes.")

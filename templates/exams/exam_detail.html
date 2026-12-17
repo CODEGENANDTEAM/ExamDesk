@@ -42,10 +42,19 @@
   <section class="panel"><div class="panel-head"><h2>Security</h2><span class="meta">set by the college admin</span></div><div class="panel-body">
     <ul class="check-list">
       <li><span>Violation policy</span><span class="status plain">{{ exam.college.get_violation_policy_display }}</span></li>
+      {% if exam.mobile_proctored %}
+      <li><span>Mobile exam: front camera, face tracking, snapshots</span><span class="status ok">On</span></li>
+      <li><span>Camera snapshots kept</span><span class="status plain">{{ exam.get_snapshot_retention_days_display }}</span></li>
+      <li><span>Lab-PC verification (AxonDesk)</span><span class="status muted">Replaced by the camera</span></li>
+      <li><span>College network only</span>{% if exam.college.allowed_networks and not exam.mobile_any_network %}<span class="status ok">On</span>{% elif exam.college.allowed_networks %}<span class="status muted">Off: mobile data allowed</span>{% else %}<span class="status muted">Off</span>{% endif %}</li>
+      {% else %}
       <li><span>Lab-PC verification (AxonDesk)</span>{% if exam.college.requires_attestation %}<span class="status ok">On</span>{% else %}<span class="status muted">Off</span>{% endif %}</li>
       <li><span>Authorised lab PCs only</span>{% if exam.college.require_authorised_pcs and exam.college.requires_attestation %}<span class="status ok">On</span>{% else %}<span class="status muted">Off</span>{% endif %}</li>
       <li><span>College network only</span>{% if exam.college.allowed_networks %}<span class="status ok">On</span>{% else %}<span class="status muted">Off</span>{% endif %}</li>
+      {% endif %}
       <li><span>Correct answers sent to browsers</span><span class="status ok">Never</span></li>
-    </ul></div></section>
+    </ul>
+    {% if exam.mobile_proctored %}<p class="notice warning mt">{% icon "alert" %}<span>Camera proctoring deters and records; it cannot stop a second device photographing the screen, or help from outside the camera's view. Keep students where an invigilator can see them.</span></p>{% endif %}
+    </div></section>
 </div>
 {% endblock %}

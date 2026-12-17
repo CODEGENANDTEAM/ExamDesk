@@ -9,11 +9,11 @@
   </div>
   <div class="actions"><a class="btn" href="{% url 'exam_projector' exam.pk %}">{% icon "projector" %}Projector</a><a class="btn" href="{% url 'exam_results' exam.pk %}">Results</a></div>
 </div>
-<div id="monitor" data-exam="{{ exam.pk }}" data-data-url="{% url 'monitor_data' exam.pk %}" data-action-url="/staff/exams/{{ exam.pk }}/students/0/action/" data-detail-url="/staff/exams/{{ exam.pk }}/students/0/" data-ws="/ws/monitor/{{ exam.pk }}/">
+<div id="monitor" data-exam="{{ exam.pk }}" data-data-url="{% url 'monitor_data' exam.pk %}" data-action-url="/staff/exams/{{ exam.pk }}/students/0/action/" data-detail-url="/staff/exams/{{ exam.pk }}/students/0/" data-ws="/ws/monitor/{{ exam.pk }}/"{% if exam.mobile_proctored %} data-mobile="1" data-proctor-url="/staff/exams/{{ exam.pk }}/students/0/proctoring/"{% endif %}>
   <p class="summary-line" id="summary" aria-live="polite"><span><b data-sum="total">–</b> enrolled</span><span><b data-sum="attempting">–</b> attempting</span><span><b data-sum="submitted">–</b> submitted</span><span><b data-sum="yet">–</b> yet to begin</span><span class="attention"><b data-sum="attention">–</b> need attention</span><span><b data-sum="pre">–</b> in waiting room / warning</span></p>
   <div class="alerts" id="alerts" aria-live="assertive"></div>
   <div class="toolbar">
-    <div class="field grow"><label for="mon-search">Search</label><div class="input-icon">{% icon "search" %}<input id="mon-search" type="search" placeholder="Roll number, name or PC" autocomplete="off"></div></div>
+    <div class="field grow"><label for="mon-search">Search</label><div class="input-icon">{% icon "search" %}<input id="mon-search" type="search" placeholder="Roll number, name or {% if exam.mobile_proctored %}phone{% else %}PC{% endif %}" autocomplete="off"></div></div>
     <div class="field"><span class="label" id="filter-label">Show</span>
       <div class="segmented" id="filters" role="group" aria-labelledby="filter-label">
         <button type="button" aria-pressed="true" data-filter="all">All <span class="n" data-n="all"></span></button>
@@ -26,10 +26,28 @@
       </div></div>
   </div>
   <div class="table-wrap"><table class="table dense monitor responsive">
-    <thead><tr><th>Student</th><th>Status</th><th class="num">Answered</th><th class="num">Time left</th><th>Last activity</th><th>Violations</th><th>Lab PC</th><th>Submitted</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <thead><tr><th>Student</th><th>Status</th><th class="num">Answered</th><th class="num">Time left</th><th>Last activity</th><th>Violations</th><th>{% if exam.mobile_proctored %}Camera{% else %}Lab PC{% endif %}</th><th>Submitted</th><th><span class="sr-only">Actions</span></th></tr></thead>
     <tbody id="rows"><tr><td colspan="9"><div class="empty compact"><span>Loading the room…</span></div></td></tr></tbody>
   </table></div>
 
+  {% if exam.mobile_proctored %}
+  <p class="notice info mb">{% icon "camera" %}<span>Mobile exam: students write on their phones with the front camera on. Open <strong>Camera</strong> on a row for the latest snapshot and the violation timeline. Snapshots are kept {{ exam.snapshot_retention_days }} days; viewing them is recorded in the audit log.</span></p>
+  <dialog class="dialog wide" id="proctor-dialog" aria-labelledby="pr-title">
+    <div class="dialog-head"><div><div class="eyebrow" id="pr-who"></div><h2 id="pr-title">Camera and violations</h2></div><button class="icon-button" type="button" data-close aria-label="Close">{% icon "x" %}</button></div>
+    <div class="dialog-body">
+      <div class="cluster" id="pr-status"></div>
+      <div class="proctor-view">
+        <div class="proctor-latest">
+          <img id="pr-image" alt="" hidden>
+          <p class="small muted" id="pr-caption">No snapshot yet.</p>
+          <div class="snap-strip" id="pr-strip" aria-label="Snapshots, newest first"></div>
+        </div>
+        <div><h3 class="t-label">Timeline</h3><ol class="timeline" id="pr-timeline" aria-label="Violations and camera events, oldest first"></ol></div>
+      </div>
+    </div>
+    <div class="dialog-actions"><a class="btn ghost" id="pr-detail" href="#">Full record</a><button class="btn" type="button" id="pr-recovery" hidden>Recovery code</button><button class="btn primary" type="button" id="pr-unlock" hidden>Unlock</button></div>
+  </dialog>
+  {% endif %}
   <dialog class="dialog wide" id="recovery-dialog" aria-labelledby="rec-title">
     <div id="rec-form-view">
       <div class="dialog-head"><div><div class="eyebrow">Recovery code</div><h2 id="rec-title">Issue a recovery code</h2></div><button class="icon-button" type="button" data-close aria-label="Close">{% icon "x" %}</button></div>
