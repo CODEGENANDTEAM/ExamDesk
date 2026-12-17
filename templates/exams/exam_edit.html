@@ -26,6 +26,16 @@
       {% with field=form.ends_at %}{% include "_field.html" %}{% endwith %}
     </div>
   </section>
+  <section class="form-section" aria-labelledby="mobile-h"><h2 id="mobile-h">Where students write</h2>
+    {% with field=form.mobile_proctored %}{% include "_field.html" %}{% endwith %}
+    <div class="form-grid">
+      {% with field=form.snapshot_retention_days %}{% include "_field.html" %}{% endwith %}
+    </div>
+    {% with field=form.mobile_any_network %}{% include "_field.html" %}{% endwith %}
+    <div class="notice info">{% icon "camera" %}<div class="body"><span><strong>What camera proctoring can and cannot do.</strong>
+      The phone must keep its front camera on; face tracking runs on the phone and flags no face, a second face, looking away for several seconds, the camera stopping, leaving the app and rotating the phone. Low-resolution snapshots (every {{ snapshot_seconds }} s and at each violation) are visible only to your college's staff and are deleted after the period above.</span>
+      <span>A browser cannot stop a second device from photographing the screen, someone out of the camera's view, or earphones. Seat students where an invigilator can see them.</span></div></div>
+  </section>
   <section class="form-section"><h2>Who and what</h2>
     {% with field=form.classes %}{% include "_field.html" %}{% endwith %}
     {% with field=form.topics %}{% include "_field.html" %}{% endwith %}

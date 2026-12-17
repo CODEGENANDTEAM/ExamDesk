@@ -12,3 +12,4 @@ media/
 *.key
 .coverage
 htmlcov/
+.model-cache/

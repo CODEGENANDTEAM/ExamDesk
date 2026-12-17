@@ -220,7 +220,9 @@ def exam_edit(request, pk=None):
         form.save_m2m()
         audit(request, "exam.update" if pk else "exam.create", target=obj.title, exam=obj.pk)
         return redirect("exam_detail", pk=obj.pk)
-    return render(request, "exams/exam_edit.html", {"form": form, "exam": exam, "counts": ALLOWED_QUESTION_COUNTS})
+    return render(request, "exams/exam_edit.html", {
+        "form": form, "exam": exam, "counts": ALLOWED_QUESTION_COUNTS, "snapshot_seconds": settings.PROCTOR_SNAPSHOT_SECONDS,
+    })
 
 
 @staff_required
@@ -313,7 +315,8 @@ def monitor_data(request, pk):
     counts = {}
     for r in rows:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
-    return JsonResponse({"rows": rows, "counts": counts, "server_time": timezone.now().isoformat(), "status": exam.status})
+    return JsonResponse({"rows": rows, "counts": counts, "server_time": timezone.now().isoformat(), "status": exam.status,
+                         "mobile": exam.mobile_proctored})
 
 
 ACTIONS = {"unlock", "allow_unverified", "allow_move", "extend", "force_submit"}
@@ -476,4 +479,63 @@ def attempt_detail(request, pk, student_pk):
         context["marked"] = attempt.items.filter(marked_for_review=True).count()
     context["signins"] = exam.signins.filter(student=student)[:50]
     context["Violation"] = Violation
+    if exam.mobile_proctored and attempt is not None:
+        context["timeline"] = services.proctor_timeline(attempt)
+        context["snapshots"] = _snapshot_list(exam, attempt)
+        context["camera"] = services.camera_status(attempt)
     return render(request, "exams/attempt_detail.html", context)
+
+
+# ------------------------------------------------------------------ mobile exams: camera proctoring review
+def _snapshot_list(exam, attempt, limit=200):
+    snaps = attempt.snapshots.defer("image").order_by("-captured_at", "-id")[:limit]
+    return [
+        {
+            "id": s.pk, "url": services.snapshot_url(exam.pk, s.pk), "at": timezone.localtime(s.captured_at).strftime("%H:%M:%S"),
+            "reason": s.get_reason_display(), "kind": s.kind, "kind_label": _kind_label(s.kind),
+            "expires": timezone.localtime(s.expires_at).strftime("%d %b %Y"),
+        }
+        for s in snaps
+    ]
+
+
+def _kind_label(kind):
+    from .models import ProctorEvent
+
+    if kind in Violation.Kind.values:
+        return Violation.Kind(kind).label
+    if kind in ProctorEvent.Kind.values:
+        return ProctorEvent.Kind(kind).label
+    return ""
+
+
+@staff_required
+def attempt_proctoring(request, pk, student_pk):
+    """Camera status, snapshots and the violation timeline of one student (mobile exams), for the monitor."""
+    exam, student, attempt = _attempt_or_404(request, pk, student_pk)
+    if not exam.mobile_proctored:
+        raise Http404
+    row = services.row_for(exam, student, attempt, override=services.override_for(exam, student))
+    if attempt is None:
+        return JsonResponse({"row": row, "timeline": [], "snapshots": []})
+    snapshots = _snapshot_list(exam, attempt, limit=60)
+    # Looking at a student's camera snapshots is recorded (once per opening of the panel).
+    audit(request, "attempt.proctoring_view", target=f"{exam.title} / {student.roll_no}", exam=exam.pk, roll_no=student.roll_no,
+          snapshots=len(snapshots))
+    return JsonResponse({"row": row, "timeline": services.proctor_timeline(attempt, limit=150), "snapshots": snapshots,
+                         "retention_days": exam.snapshot_retention_days})
+
+
+@staff_required
+def proctor_snapshot(request, pk, snapshot_pk):
+    """One snapshot image. Only staff of the exam's college, with run permission for the exam."""
+    from .models import ProctorSnapshot
+
+    exam = _exam(request, pk, permissions.RUN)
+    snap = get_object_or_404(ProctorSnapshot.objects.select_related("attempt"), pk=snapshot_pk, attempt__exam=exam)
+    if snap.expires_at <= timezone.now():
+        raise Http404
+    response = HttpResponse(bytes(snap.image), content_type="image/jpeg")
+    response["Content-Disposition"] = f'inline; filename="snapshot-{snap.pk}.jpg"'
+    response["Cache-Control"] = "private, no-store"
+    return response

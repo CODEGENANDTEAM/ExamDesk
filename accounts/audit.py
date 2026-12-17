@@ -63,7 +63,19 @@ ADMIN_ACTIONS = {
     "attempt.extend": ("Extended time", "info"),
     "attempt.force_submit": ("Force submit", "accent"),
     "attempt.recovery_code": ("Recovery code issued", "accent"),
+    "attempt.proctoring_view": ("Viewed camera snapshots", "muted"),
     "audit.export": ("Audit log exported", "muted"),
+    "upload.create": ("Submission created", "info"),
+    "upload.update": ("Submission changed", "info"),
+    "upload.publish": ("Submission published", "info"),
+    "upload.close": ("Submission closed", "info"),
+    "upload.template_add": ("Template file added", "info"),
+    "upload.template_remove": ("Template file removed", "info"),
+    "upload.recheck": ("Copy check re-run", "muted"),
+    "upload.review": ("Flagged pair reviewed", "accent"),
+    "upload.results_export": ("Copy-check results exported", "muted"),
+    "upload.submit": ("Document submitted", "muted"),
+    "upload.refused": ("Upload refused", "danger"),
 }
 
 
@@ -84,7 +96,7 @@ def student_tone(event) -> str:
         return "success"
     if kind in (E.Kind.AUTO_SUBMIT, E.Kind.FINAL_SUBMIT):
         return "accent"
-    if kind in (E.Kind.SIGNIN_REFUSED, E.Kind.WARNING_ACK_LATE, E.Kind.FINAL_WARNING_ACK):
+    if kind in (E.Kind.SIGNIN_REFUSED, E.Kind.WARNING_ACK_LATE, E.Kind.FINAL_WARNING_ACK, E.Kind.CAMERA_LOST):
         return "info"
     return "muted"
 
@@ -214,6 +226,12 @@ ADMIN_OUTCOME = {
     "staff.activate": "Account can sign in again",
     "labpc.authorise": "PC may sit examinations",
     "labpc.revoke": "PC refused at sign-in while authorised-only is on",
+    "attempt.proctoring_view": "Camera snapshots and the proctoring timeline were shown",
+    "upload.publish": "Open for uploads; submission code issued",
+    "upload.close": "Uploads closed; final copy check queued",
+    "upload.template_add": "Its content is ignored in every comparison",
+    "upload.template_remove": "Its content counts again in comparisons",
+    "upload.recheck": "Every submission queued for a new copy check",
 }
 
 
@@ -278,10 +296,38 @@ def describe_admin(e, look: _Lookups) -> dict:
     elif e.action.startswith("permission.") and d.get("scope"):
         flags = [n for n, f in (("create", d.get("can_create")), ("run", d.get("can_run"))) if f]
         outcome = f"{d.get('scope')} grant" + (f": may {' and '.join(flags)}" if flags else "")
-    if e.action == "staff.login":
+    if e.action.startswith("upload.") and d.get("assignment"):
+        from uploaddesk.models import Assignment
+
+        assignment = Assignment.objects.filter(college=look.college, pk=d["assignment"]).first() if isinstance(d.get("assignment"), int) else None
+        if assignment is not None:
+            target = assignment.title + (f" ({assignment.code})" if assignment.code else "")
+        who = f"{student.name} ({student.roll_no})" if student is not None else (d.get("roll_no") or "A student")
+        if e.action == "upload.submit":
+            actor, actor_sub = (student.name, f"{student.roll_no} · Student") if student is not None else (who, "Student")
+            outcome = f"Version {d.get('version')} received: {str(d.get('kind', '')).upper()}, {d.get('size', 0)} bytes, SHA-256 {str(d.get('sha256', ''))[:16]}…"
+            if d.get("text") and d.get("text") != "ok":
+                outcome += "; no readable text, manual review needed"
+        elif e.action == "upload.refused":
+            actor, actor_sub = (student.name, f"{student.roll_no} · Student") if student is not None else (who, "Student")
+            outcome = f"Not allowed to upload (at {d.get('at', 'sign-in')})"
+        elif e.action == "upload.review":
+            outcome = f"{d.get('outcome', '')} for {d.get('roll_no', '')} and {d.get('other_roll_no', '')} (score {d.get('score', '')}%)"
+        elif e.action == "upload.template_add" or e.action == "upload.template_remove":
+            outcome = f"{d.get('file', '')}: {outcome}"
+    if e.action == "upload.submit":
+        sentence = f"{actor} submitted a document to {target}"
+    elif e.action == "upload.refused":
+        sentence = f"Upload refused for {actor} in {target}"
+    elif e.action == "staff.login":
         sentence, target = f"{actor} signed in to ExamDesk", target or (e.actor.username if e.actor else "")
     elif e.action == "audit.export":
         sentence = f"{actor} exported the {target or 'audit'} log as CSV"
+    elif e.action == "attempt.proctoring_view":
+        who = f"{student.name} ({student.roll_no})" if student is not None else d.get("roll_no", "a student")
+        sentence = f"{actor} viewed the camera snapshots of {who}"
+        if isinstance(d.get("snapshots"), int):
+            outcome = f"{d['snapshots']} snapshot(s) and the proctoring timeline were shown"
     else:
         sentence = f"{actor}: {label[:1].lower() + label[1:]}" + (f" ({target})" if target else "")
     fields = [("Action code", e.action)] + [(k.replace("_", " ").capitalize(), _fmt_value(v)) for k, v in d.items()]
@@ -343,12 +389,25 @@ def describe_student(ev, look: _Lookups, extras: dict) -> dict:
     elif ev.kind == E.Kind.RECOVERY_FAILED:
         sentence = f"{actor} entered a wrong recovery code"
         outcome = detail
+    elif ev.kind == E.Kind.CAMERA_CONSENT:
+        sentence = f"{actor} agreed to camera proctoring and turned on the front camera"
+        outcome = detail[:1].upper() + detail[1:] if detail else "Camera on"
+    elif ev.kind == E.Kind.CAMERA_CHECK:
+        sentence = f"{actor} passed the camera face check"
+        outcome = detail[:1].upper() + detail[1:] if detail else "Face visible"
+    elif ev.kind == E.Kind.CAMERA_LOST:
+        sentence = f"{actor}'s camera stopped sending video"
+        reason = detail
+        outcome = "Recorded for the invigilator; questions pause until the camera is back"
     else:
         sentence = f"{actor}: {label.lower()}"
         outcome = detail
     origin = ev.ip or ""
     if attempt is not None:
-        pc = f"lab PC {attempt.pc_host} (verified)" if attempt.device_verified and attempt.pc_host else ("lab PC not verified" if exam.college.requires_attestation else "")
+        if exam.mobile_proctored:
+            pc = f"phone ({attempt.pc_host}, not verified)" if attempt.pc_host else "phone"
+        else:
+            pc = f"lab PC {attempt.pc_host} (verified)" if attempt.device_verified and attempt.pc_host else ("lab PC not verified" if exam.requires_attestation else "")
         if pc:
             origin = f"{origin} · {pc}" if origin else pc
     fields = [("Event", ev.kind + (":" + ev.subkind if ev.subkind else "")), ("Stored detail", detail), ("Examination", target),

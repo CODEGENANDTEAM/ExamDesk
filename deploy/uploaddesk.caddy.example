@@ -1,0 +1,23 @@
+# /etc/caddy/sites/uploaddesk.caddy - what deploy/add-uploaddesk.sh writes
+# (same shape as examdesk.caddy from deploy/install.sh; 8100 = EXAMDESK_PORT).
+# Both sites proxy to the one ExamDesk app, which picks the UploadDesk pages by
+# host name (UPLOADDESK_DOMAIN -> UPLOADDESK_HOSTS).
+uploaddesk.codexonic.cloud {
+	encode zstd gzip
+	# Uploads are refused above this size before they reach the app.
+	request_body {
+		max_size 25MB
+	}
+	# Caddy replaces any client-sent X-Forwarded-For with the real peer address;
+	# ExamDesk trusts only that last hop for its network allow-list.
+	reverse_proxy 127.0.0.1:8100
+	header {
+		-Server
+	}
+	log {
+		output file /var/log/caddy/uploaddesk.log {
+			roll_size 20mb
+			roll_keep 5
+		}
+	}
+}

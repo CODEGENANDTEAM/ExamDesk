@@ -28,7 +28,8 @@
     {% else %}
     <section class="panel" aria-labelledby="ins-h"><div class="panel-head"><h2 id="ins-h">Instructions</h2></div><div class="panel-body stack">
       <ol class="rule-list">
-        <li>One question is shown at a time. Choose an answer with the mouse, or press <kbd>1</kbd>–<kbd>4</kbd> or <kbd>A</kbd>–<kbd>D</kbd>; move with <kbd>←</kbd> <kbd>→</kbd>.</li>
+        {% if exam.mobile_proctored %}<li>This is a <strong>mobile examination</strong>: write it on your phone with the front camera on (Chrome on Android, Safari on iPhone). Charge the phone, turn on Do Not Disturb, and close other apps. One question is shown at a time; tap an answer, and use <strong>Questions</strong> to jump.</li>
+        {% else %}<li>One question is shown at a time. Choose an answer with the mouse, or press <kbd>1</kbd>–<kbd>4</kbd> or <kbd>A</kbd>–<kbd>D</kbd>; move with <kbd>←</kbd> <kbd>→</kbd>.</li>{% endif %}
         <li>Answers save automatically. Mark any question for review to come back to it.</li>
         <li>The timer is the server's. When it reaches zero your examination is submitted automatically.</li>
         <li>Stay in full screen until you submit. These actions are detected and recorded: {% for t in triggers %}{{ t|lower }}{% if not forloop.last %}; {% endif %}{% endfor %}.</li>
@@ -53,7 +54,8 @@
       <li><span>Identity</span><span class="status ok">Verified</span></li>
       <li><span>Roll number</span><span class="mono">{{ student.roll_no }}</span></li>
       <li><span>Class</span><span>{{ student.class_group.name|default:"–" }}</span></li>
-      <li><span>Lab PC</span>{% if attempt.device_verified %}<span class="status ok">{{ attempt.pc_host }}</span>{% elif exam.college.requires_attestation %}<span class="status warn">Not verified</span>{% else %}<span class="status muted">Not required</span>{% endif %}</li>
+      {% if exam.mobile_proctored %}<li><span>Device</span><span class="status plain">Phone · camera proctored</span></li>
+      {% else %}<li><span>Lab PC</span>{% if attempt.device_verified %}<span class="status ok">{{ attempt.pc_host }}</span>{% elif exam.college.requires_attestation %}<span class="status warn">Not verified</span>{% else %}<span class="status muted">Not required</span>{% endif %}</li>{% endif %}
       <li><span>This browser</span>{% if has_seat %}<span class="status ok">Holds your seat</span>{% else %}<span class="status muted">Viewing only</span>{% endif %}</li>
     </ul>
   </div></aside>

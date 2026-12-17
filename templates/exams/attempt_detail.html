@@ -15,7 +15,9 @@
   <div><dt>Marks</dt><dd class="figure">{% if attempt.marks is not None %}{{ attempt.marks }} / {{ attempt.total_marks }}{% else %}–{% endif %}</dd></div>
   <div><dt>Answered · marked for review</dt><dd class="figure">{{ answered }} · {{ marked }}</dd></div>
   <div><dt>Counted violations</dt><dd class="figure">{{ attempt.violation_count }}</dd></div>
-  <div><dt>Lab PC (AxonDesk)</dt><dd>{{ attempt.pc_host|default:"not verified" }}{% if attempt.device_verified %} <span class="status ok">Verified</span>{% endif %}</dd></div>
+  {% if exam.mobile_proctored %}<div><dt>Phone (as reported by its browser)</dt><dd>{{ attempt.pc_host|default:"unknown" }}</dd></div>
+  <div><dt>Camera</dt><dd>{% if attempt.is_final %}<span class="status muted">Stopped (submitted)</span>{% elif camera == "on" %}<span class="status ok">On</span>{% elif camera == "silent" %}<span class="status warn">No recent report</span>{% elif camera %}<span class="status danger">{{ camera|capfirst }}</span>{% else %}<span class="status muted">Not started</span>{% endif %}{% if attempt.face_tracking == "unavailable" %}<span class="small muted d-block">Face tracking unavailable on this phone</span>{% endif %}{% if attempt.proctor_consent_at %}<span class="small muted d-block">Consent {{ attempt.proctor_consent_at|date:"H:i:s" }}</span>{% endif %}</dd></div>
+  {% else %}<div><dt>Lab PC (AxonDesk)</dt><dd>{{ attempt.pc_host|default:"not verified" }}{% if attempt.device_verified %} <span class="status ok">Verified</span>{% endif %}</dd></div>{% endif %}
   <div><dt>Submitted</dt><dd>{% if attempt.submitted_at %}{{ attempt.submitted_at|date:"d M Y, H:i:s" }}<span class="small muted d-block">{{ attempt.get_submit_reason_display }}</span>{% else %}–{% endif %}</dd></div>
   {% if receipt %}<div><dt>Submission receipt</dt><dd class="mono">{{ receipt }}</dd></div>{% endif %}
 </dl>
@@ -27,6 +29,16 @@
     <div class="table-wrap"><table class="table dense"><thead><tr><th>Time</th><th>Event</th><th>IP</th><th>PC</th></tr></thead><tbody>
     {% for a in attendance %}<tr><td class="mono nowrap">{{ a.created_at|date:"d M H:i:s" }}</td><td>{{ a.get_kind_display }}</td><td class="mono">{{ a.ip|default:"" }}</td><td>{{ a.pc_host|default:"not verified" }}</td></tr>{% empty %}<tr><td colspan="4"><div class="empty compact"><strong>No sign-ins</strong></div></td></tr>{% endfor %}</tbody></table></div></section>
 </div>
+{% if exam.mobile_proctored %}
+<div class="grid-2 section-sm">
+  <section class="panel"><div class="panel-head"><h2>Camera timeline</h2><span class="meta">violations, camera events and proctoring flags</span></div>
+    <div class="panel-body">{% if timeline %}<ol class="timeline">{% for t in timeline %}<li class="t-{{ t.tone }}"><time>{{ t.time }}</time><div class="what"><strong>{% if t.type == "violation" %}Violation: {% elif t.type == "event" %}Flag: {% endif %}{{ t.label }}</strong>{% if t.detail %}<span class="sub">{{ t.detail }}</span>{% endif %}{% if t.result %}<span class="sub">{{ t.result }}</span>{% endif %}</div></li>{% endfor %}</ol>
+    {% else %}<div class="empty compact"><strong>Nothing recorded</strong></div>{% endif %}</div></section>
+  <section class="panel"><div class="panel-head"><h2>Snapshots</h2><span class="meta">{{ snapshots|length }} kept · deleted after {{ exam.snapshot_retention_days }} days</span></div>
+    <div class="panel-body">{% if snapshots %}<div class="snapshot-gallery">{% for s in snapshots %}<figure><img src="{{ s.url }}" alt="Snapshot at {{ s.at }}{% if s.kind_label %}, {{ s.kind_label }}{% endif %}" loading="lazy"><figcaption><span class="mono">{{ s.at }}</span> · {{ s.reason }}{% if s.kind_label %} · {{ s.kind_label }}{% endif %}</figcaption></figure>{% endfor %}</div>
+    {% else %}<div class="empty compact"><strong>No snapshots</strong><p>None were taken, or they have been deleted after the retention period.</p></div>{% endif %}</div></section>
+</div>
+{% endif %}
 <section class="panel section-sm"><div class="panel-head"><h2>Answers</h2><span class="meta">visible to staff only</span></div>
   {% for item in items %}<div class="question-card"><div class="head"><span class="eyebrow">Question {{ item.position }}{% if item.marked_for_review %} · marked for review{% endif %}</span>{% if item.selected %}{% if item.selected.is_correct %}<span class="status ok">Correct</span>{% else %}<span class="status danger">Incorrect</span>{% endif %}{% else %}<span class="status muted">Not answered</span>{% endif %}</div>
     <div class="q">{{ item.question.text }}</div>{% if item.selected %}<div class="small"><span class="muted">Answer:</span> {{ item.selected.text }}</div>{% endif %}</div>{% endfor %}

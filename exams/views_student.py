@@ -22,7 +22,7 @@ from accounts.utils import client_ip, rate_exceeded, rate_hit
 
 from . import broadcast, services
 from .attestation import AttestationError, issue_nonce, verify_token
-from .models import Attempt, Exam, Violation
+from .models import Attempt, Exam, ProctorEvent, Violation
 from .services import ExamError
 
 SEAT = "exam_seat"
@@ -74,7 +74,7 @@ def exam_api(view):
         attempt = current_attempt(request)
         if attempt is None:
             return _error("no_seat", "You are not signed in to an exam on this browser.", 401)
-        if not attempt.exam.college.ip_allowed(client_ip(request)):
+        if not attempt.exam.network_allowed(client_ip(request)):
             return _error("network", "Exam requests must come from the college lab network.", 403)
         services.touch(attempt)
         if not services.enforce_deadline(attempt):
@@ -86,7 +86,8 @@ def exam_api(view):
 
 
 def state_payload(attempt: Attempt) -> dict:
-    college = attempt.exam.college
+    exam = attempt.exam
+    college = exam.college
     override = services.override_for(attempt.exam, attempt.student)
     now = timezone.now()
     starts_in = (attempt.started_at - now).total_seconds()
@@ -109,8 +110,11 @@ def state_payload(attempt: Attempt) -> dict:
         "pc": attempt.pc_host if attempt.device_verified else "",
         "violations": attempt.violation_count,
         "violation_limit": services.violation_limit(college.violation_policy),
-        "attestation": college.requires_attestation and not (override and override.allow_unverified),
+        "attestation": exam.requires_attestation and not (override and override.allow_unverified),
         "submit_reason": attempt.get_submit_reason_display() if attempt.submit_reason else "",
+        "mobile": exam.mobile_proctored,
+        "camera_consent": attempt.proctor_consent_at is not None,
+        "camera_ready": exam.mobile_proctored and services.camera_ready(attempt, now),
     }
 
 
@@ -122,10 +126,25 @@ def signin_page(request):
     return render(request, "exams/signin.html", {"agent_url": settings.AXONDESK_AGENT_URL})
 
 
+def device_label(user_agent: str) -> str:
+    """A short, unverified description of the student's device for the monitor ("Android · Chrome")."""
+    ua = user_agent or ""
+    os_name = next((name for key, name in (
+        ("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows PC"),
+        ("Macintosh", "Mac"), ("CrOS", "Chromebook"), ("Linux", "Linux"),
+    ) if key in ua), "Unknown device")
+    browser = next((name for key, name in (
+        ("SamsungBrowser", "Samsung Internet"), ("EdgA", "Edge"), ("Edg/", "Edge"), ("OPR", "Opera"), ("Firefox", "Firefox"),
+        ("FxiOS", "Firefox"), ("CriOS", "Chrome"), ("Chrome", "Chrome"), ("Safari", "Safari"),
+    ) if key in ua), "")
+    return f"{os_name} · {browser}" if browser else os_name
+
+
 def _admit_response(request, exam, student, device=None):
     tokens = request.session.get(SEAT_TOKENS) or {}
     token = tokens.get(str(exam.pk)) or services.new_session_token()
-    attempt, kind = services.admit(exam, student, token=token, ip=client_ip(request), device=device)
+    label = device_label(request.META.get("HTTP_USER_AGENT", "")) if exam.mobile_proctored else ""
+    attempt, kind = services.admit(exam, student, token=token, ip=client_ip(request), device=device, device_label=label)
     request.session.cycle_key()  # no session fixation onto an exam seat
     tokens[str(exam.pk)] = token
     request.session[SEAT_TOKENS] = tokens
@@ -189,7 +208,7 @@ def signin_api(request):
         return JsonResponse({"ok": True, "state": "submitted", "next": "/exam/done/"})
 
     override = services.override_for(exam, student)
-    if exam.college.requires_attestation and not (override and override.allow_unverified):
+    if exam.requires_attestation and not (override and override.allow_unverified):
         nonce = issue_nonce(session_key=_ensure_session(request), exam=exam, student=student)
         request.session[PENDING] = {"exam": exam.pk, "student": student.pk, "at": time.time()}
         return JsonResponse({"ok": True, "attest": True, "nonce": nonce, "agent": settings.AXONDESK_AGENT_URL})
@@ -215,7 +234,7 @@ def signin_attest(request):
         return _error("expired", "Sign-in timed out. Start again.")
     data = _json_body(request)
     ip = client_ip(request)
-    if not exam.college.ip_allowed(ip):
+    if not exam.network_allowed(ip):
         return _error("network", "This exam can only be taken from the college lab network.", 403)
     token = data.get("token")
     try:
@@ -266,6 +285,9 @@ def write_page(request):
     if attempt.is_final or services.enforce_deadline(attempt):
         return redirect("exam_done")
     exam = attempt.exam
+    if exam.mobile_proctored:
+        # Read by SecurityHeadersMiddleware: this page alone may use the camera and compile WebAssembly.
+        request.examdesk_camera_page = True
     return render(
         request,
         "exams/write.html",
@@ -273,7 +295,10 @@ def write_page(request):
             "attempt": attempt,
             "exam": exam,
             "student": attempt.student,
-            "triggers": services.violation_triggers(exam.college),
+            "mobile": exam.mobile_proctored,
+            "proctor": _proctor_config() if exam.mobile_proctored else None,
+            "proctor_json": json.dumps(_proctor_config()) if exam.mobile_proctored else "",
+            "triggers": services.violation_triggers(exam.college, exam),
             "rules": services.violation_rules(exam.college.violation_policy),
             "final_rules": services.violation_rules(exam.college.violation_policy, final_warning=True),
             "agent_url": settings.AXONDESK_AGENT_URL,
@@ -306,6 +331,9 @@ def api_question(request, attempt, position):
         return _error("locked", "Your exam is locked. Ask your invigilator.", 423, state=state_payload(attempt))
     if not services.is_writing(attempt):
         return _not_started(attempt)
+    if attempt.exam.mobile_proctored and not services.camera_ready(attempt):
+        # The paper pauses (never a violation) until the phone reports its camera again.
+        return _error("camera_required", "Your camera must be on to see the questions.", 428, state=state_payload(attempt))
     try:
         payload = services.question_payload(attempt, position)
     except ExamError as exc:
@@ -351,7 +379,8 @@ def api_mark(request, attempt):
 def api_violation(request, attempt):
     data = _json_body(request)
     kind = str(data.get("kind", ""))
-    if kind not in Violation.Kind.values:
+    if kind not in Violation.BROWSER_KINDS:
+        # Camera kinds only come from proctoring events, through the server's thresholds.
         return _error("bad_kind", "Unknown event.")
     services.record_violation(attempt, kind, str(data.get("detail", ""))[:300])
     attempt.refresh_from_db()
@@ -385,7 +414,7 @@ def api_attest(request, attempt):
         if fails >= 2:
             request.session[ATTEST_FAILS] = 0
             override = services.override_for(attempt.exam, attempt.student)
-            if attempt.exam.college.requires_attestation and not (override and override.allow_unverified):
+            if attempt.exam.requires_attestation and not (override and override.allow_unverified):
                 services.record_violation(attempt, Violation.Kind.DEVICE_UNVERIFIED, exc.code)
         attempt.refresh_from_db()
         return JsonResponse({**state_payload(attempt), "verified": False, "retry": fails == 1})
@@ -436,7 +465,7 @@ def api_recover(request):
     if attempt is None:
         return _error("no_seat", "Sign in again first.", 401)
     ip = client_ip(request)
-    if not attempt.exam.college.ip_allowed(ip):
+    if not attempt.exam.network_allowed(ip):
         return _error("network", "Exam requests must come from the college lab network.", 403)
     key = f"recover:{attempt.pk}"
     if rate_exceeded(key, settings.RECOVERY_RATE_PER_ATTEMPT):
@@ -596,7 +625,7 @@ def student_home(request):
             "results_visible": attempt.is_final and services.results_visible(exam),
             "answered": attempt.items.filter(selected__isnull=False).count(),
             "receipt": services.receipt_code(attempt),
-            "triggers": services.violation_triggers(exam.college),
+            "triggers": services.violation_triggers(exam.college, exam),
             "rules": services.violation_rules(exam.college.violation_policy),
             "history": history,
         },
@@ -612,3 +641,100 @@ def past_result(request, attempt_pk):
     if attempt is None or not attempt.is_final or not services.results_visible(attempt.exam):
         raise Http404
     return render(request, "exams/result.html", {"attempt": attempt, "items": _result_items(attempt), "now": timezone.now(), "again": False, "from_history": True})
+
+
+# ------------------------------------------------------------------ mobile proctoring
+def _proctor_config() -> dict:
+    """What the exam page needs to know about proctoring; the thresholds stay authoritative here."""
+    return {
+        "fps": settings.PROCTOR_FPS,
+        "heartbeat": settings.PROCTOR_HEARTBEAT_SECONDS,
+        "snapshot": settings.PROCTOR_SNAPSHOT_SECONDS,
+        "max_side": min(settings.PROCTOR_SNAPSHOT_MAX_SIDE, 320),
+        "rules": {k: {"report_ms": v["report_ms"], "violation_ms": v["violation_ms"]} for k, v in settings.PROCTOR_RULES.items()},
+    }
+
+
+def _proctor_event(raw) -> dict | None:
+    """One validated event, or None when anything about it is wrong."""
+    if not isinstance(raw, dict):
+        return None
+    kind, seq = raw.get("kind"), raw.get("seq")
+    if kind not in ProctorEvent.Kind.values or not isinstance(seq, int) or isinstance(seq, bool) or not 0 <= seq < 2**31:
+        return None
+    try:
+        confidence = float(raw.get("confidence", 0) or 0)
+        duration = int(raw.get("duration_ms", 0) or 0)
+        age = int(raw.get("age_ms", 0) or 0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not (0.0 <= confidence <= 1.0) or not 0 <= duration <= 6 * 3600 * 1000 or age < 0:
+        return None
+    detail = raw.get("detail", "")
+    return {"kind": kind, "seq": seq, "confidence": round(confidence, 3), "duration_ms": duration, "age_ms": age,
+            "detail": detail[:200] if isinstance(detail, str) else ""}
+
+
+@require_POST
+@exam_api
+def api_proctor(request, attempt):
+    """Camera heartbeat, consent, face check and proctoring events from a mobile exam's page."""
+    if not attempt.exam.mobile_proctored:
+        return _error("not_mobile", "This exam is not camera proctored.", 404)
+    if attempt.is_final:
+        return _error("final", "This exam has been submitted.", 409, state=state_payload(attempt))
+    data = _json_body(request)
+    raw_events = data.get("events", [])
+    if not isinstance(raw_events, list):
+        return _error("bad_request", "Bad request.")
+    if len(raw_events) > settings.PROCTOR_MAX_EVENTS_PER_BATCH:
+        return _error("too_many", f"At most {settings.PROCTOR_MAX_EVENTS_PER_BATCH} events per request.", 413)
+    events = [_proctor_event(e) for e in raw_events]
+    if any(e is None for e in events):
+        return _error("bad_event", "Unknown or malformed proctoring event.")
+    client_id = data.get("client", "")
+    if events and (not isinstance(client_id, str) or not 8 <= len(client_id) <= 24 or not client_id.isalnum()):
+        return _error("bad_request", "Bad request.")
+    camera, tracking = data.get("camera"), data.get("tracking")
+    if camera is not None and camera not in services.CAMERA_STATES:
+        return _error("bad_request", "Unknown camera state.")
+    if tracking is not None and tracking not in services.TRACKING_STATES:
+        return _error("bad_request", "Unknown tracking state.")
+    if not services.proctor_rate_ok(attempt, len(events)):
+        return _error("rate_limited", "Too many proctoring events. Slow down.", 429, retry_after=30)
+    result = services.proctor_report(
+        attempt, camera=camera, tracking=tracking, consent=data.get("consent") is True, check=data.get("check") is True,
+        events=events, client_id=client_id, ip=client_ip(request),
+    )
+    attempt.refresh_from_db()
+    return JsonResponse({**state_payload(attempt), **result})
+
+
+@require_POST
+@exam_api
+def api_snapshot(request, attempt):
+    """One low-resolution JPEG from the front camera (multipart field "image")."""
+    if not attempt.exam.mobile_proctored:
+        return _error("not_mobile", "This exam is not camera proctored.", 404)
+    if attempt.is_final:
+        return _error("final", "This exam has been submitted.", 409)
+    if not services.rate_take(f"snapshot:{attempt.pk}", 1, settings.PROCTOR_SNAPSHOT_RATE):
+        return _error("rate_limited", "Too many snapshots.", 429, retry_after=30)
+    upload = request.FILES.get("image")
+    if upload is None or upload.size > settings.PROCTOR_SNAPSHOT_MAX_BYTES:
+        return _error("too_large" if upload is not None else "bad_image", "Snapshots must be JPEG images of at most "
+                      f"{settings.PROCTOR_SNAPSHOT_MAX_BYTES // 1024} KB.", 413 if upload is not None else 400)
+    if (upload.content_type or "").split(";")[0].strip().lower() not in ("image/jpeg", "image/jpg"):
+        return _error("bad_image", "Snapshots must be JPEG images.", 415)
+    try:
+        age = max(0, int(request.POST.get("age_ms", "0") or 0))
+    except ValueError:
+        age = 0
+    try:
+        snap = services.store_snapshot(
+            attempt, upload.read(settings.PROCTOR_SNAPSHOT_MAX_BYTES + 1), reason=request.POST.get("reason", "periodic")[:16],
+            kind=request.POST.get("kind", "")[:24], age_ms=age,
+        )
+    except services.SnapshotError as exc:
+        return _error(exc.code, exc.message, {"too_large": 413, "bad_image": 415, "final": 409}.get(exc.code, 400))
+    return JsonResponse({"ok": True, "id": snap.pk})

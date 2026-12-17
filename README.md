@@ -158,6 +158,153 @@ auto-submit for violations (see above).
   Network Access rules may prompt. Allow it once per lab image, or set the Chrome
   policy `LocalNetworkAccessAllowedForUrls` to `https://examdesk.codexonic.cloud`.
 
+### Mobile exams (camera proctored)
+
+A per-exam setting, **Mobile exam (camera proctored)** (`Exam.mobile_proctored`), for exams written on the
+students' own phones. Phones cannot run AxonDesk, so for this exam the front camera replaces the lab-PC
+check (attestation is skipped even when the college has AxonDesk tenants). **Allow any network (mobile
+data)** (`mobile_any_network`, default on) lets phones on mobile data in; off, the college's allowed
+networks still apply. **Keep camera snapshots for** 7 / 30 / 90 / 180 days (`snapshot_retention_days`).
+
+- **Before the start** (`static/js/proctor.js`): a consent notice (what is recorded, who sees it, how long
+  it is kept), then the front camera (`getUserMedia`, `facingMode: user`, no audio) with a live preview and
+  a face check (exactly one face, close enough, light enough, phone upright) held for 1.5 s; the head pose
+  and eye position at that moment become the student's baseline. The server refuses the warning
+  acknowledgement (`camera_required`) until consent was given and the camera reported "on" in the last
+  60 s, so without camera permission the exam cannot start. Full screen is requested where it exists
+  (Android Chrome) and the page tries to lock portrait; iPhone Safari has no element full screen, so there
+  the exam continues without it and leaving the app is still caught by visibility and focus.
+- **During the exam**: MediaPipe Face Landmarker (tasks-vision 1.4.0, WebAssembly, self-hosted in
+  `static/vendor/mediapipe/`, see `SOURCE.txt`) runs on the phone at 5 frames a second. Video never leaves
+  the phone. The page reports *proctoring events* (`POST /exam/api/proctor/`: kind, detector confidence,
+  duration, age) and a heartbeat every 10 s; questions are only served while the camera reported "on" in
+  the last 60 s (`428 camera_required`, never a violation). Snapshots (`POST /exam/api/snapshot/`): a
+  JPEG of at most 320 px every 30 s, at the face check and at each violation.
+- **The server decides** (`settings.PROCTOR_RULES`, `services.proctor_report`). Head and eye angles are
+  measured from the student's baseline: turned more than 28° sideways, 25° up or down, or eyes more than
+  16 % of the eye width to the side. A glance at the screen is not a violation.
+
+  | Event | Violation when | Otherwise |
+  |---|---|---|
+  | No face | 5 s without a break (confidence ≥ 0.5), or 3 times ≥ 1.5 s in 2 min | logged |
+  | More than one face | 2 s (≥ 0.6), or twice ≥ 1 s in 2 min | logged |
+  | Looking away | 6 s (≥ 0.6), or 4 times ≥ 1.5 s in 2 min | logged |
+  | Camera stopped / permission withdrawn | at once | |
+  | Camera paused by the phone | 3 s | logged |
+  | Phone rotated out of portrait | 2 s, or 3 times in 2 min | |
+  | Long-press, text selection, context menu (blocked) | 3 within 60 s | logged |
+  | Too far, too close, too dark, face tracking unavailable | never | logged, shown to faculty |
+
+  Plus the browser events every exam has, reported directly: leaving the app or tab (`visibilitychange`,
+  `pagehide`, `blur`), leaving full screen, copy/cut/paste, reload. A violation goes through the college's
+  lockout policy like any other (lock, then submit; the 2-second duplicate window; recovery codes and the
+  final warning). Events are validated (known kinds, confidence 0–1, at most 40 per request, 240 a minute
+  per attempt), stored idempotently by (page id, sequence) so a retry over a flaky connection never counts
+  twice, and dated from their age so a queued event keeps its real time. Size heuristics for devtools and
+  the small-window check are off on phones (the address bar and keyboard resize the viewport).
+- **Snapshots** are JPEG only (checked from the bytes, not the name or the declared type), at most 150 KB
+  and 640 px a side, at most 8 a minute per attempt, stored in the database (`ProctorSnapshot`, the
+  containers are read-only) with `expires_at` = upload + retention. The scheduler deletes expired ones every
+  sweep (`close_expired_attempts`), and an expired one is never served. Only staff of the exam's college
+  with run permission for that exam can open them (`/staff/exams/<exam>/snapshots/<id>/`, `no-store`);
+  opening a student's camera panel is written to the admin audit log.
+- **Faculty**: the live monitor shows a Camera column (latest snapshot, camera on / off / no report,
+  number of flags); clicking it opens the camera panel with the latest snapshot, the snapshot strip, the
+  timeline of violations, flags and camera events, and Unlock / Recovery code. The attempt page has the
+  full timeline and gallery. Student activity has full sentences for consent, the face check and the camera
+  stopping.
+- **CSP**: the mobile exam page alone adds `'wasm-unsafe-eval'` to `script-src` (WebAssembly compilation
+  only; JavaScript `eval` stays blocked) and `camera=(self)` to `Permissions-Policy`. Everything is served
+  from `'self'`; no CDN, no worker, no `blob:` script. Every other page keeps `script-src 'self'` and
+  `camera=()`.
+- **Weight**: the phone downloads about 7.7 MB once (WebAssembly 4.2 MB gzipped, model 3.3 MB, cached
+  under hashed names). If face tracking cannot load (an old phone without WebAssembly SIMD, or 90 s on a
+  slow network) the exam still runs with the camera and snapshots, and the monitor shows "no tracking".
+
+**What it cannot do.** A browser cannot stop a second device from photographing the screen, cannot see
+anyone outside the camera's view, cannot hear, and cannot stop a student who modifies the page. Face
+tracking is a deterrent and a record for faculty to review, not proof. Keep students where an invigilator
+can see them.
+
+## UploadDesk: document submissions with copy detection
+
+A module of ExamDesk (`uploaddesk/`) on its own domain, **uploaddesk.codexonic.cloud**.
+Same colleges, classes, students and staff logins; everything runs on our server and
+student documents never leave it (no external AI service).
+
+- **Faculty** (ExamDesk staff area, **UploadDesk → Submissions**, `/staff/uploads/`) create a
+  submission for classes: assignment or practical examination, instructions, open/close
+  time, Word and/or PDF, re-submission until close on/off, "practical (contains code)",
+  thresholds, starter/template files (their content never counts as copying). Publishing
+  issues a 6-character code. The results page ranks flagged pairs; **Compare** shows both
+  documents side by side with matched passages highlighted and numbered (exact copy /
+  reworded / code structure) and a review (reviewed, confirmed copying, false positive,
+  note). CSV export; every action in the audit log as a sentence.
+- **Students** open `https://uploaddesk.codexonic.cloud/`, sign in with the submission
+  code + roll number + student ID, and upload **.docx or PDF only** (20 MB). The receipt
+  shows the SHA-256 of the file and the time; replacing the file is allowed until close
+  if faculty allow it (the latest version is the one checked).
+- **Validation** (`uploaddesk/files.py`): the type comes from the bytes, not the name (a
+  mismatching extension is refused); refused: `.doc`/OLE (also password-protected Word),
+  `.docm`/macros (`vbaProject.bin`, macro content types), Word templates, encrypted PDFs,
+  zip bombs (member count, declared sizes and ratios checked before decompressing, every
+  read capped), XML with DTD/entities (defusedxml). Parsing runs in a child process with
+  a 30 s limit (and a memory limit on Linux). Image-only (scanned) PDFs are accepted and
+  marked "needs manual review"; there is no OCR.
+- **Copy detection** (`uploaddesk/similarity.py`, content only; file names and metadata
+  are never read):
+  - *Exact copy*: winnowing fingerprints (5-word shingles, window 4) of normalised text;
+    score = share of the smaller document's fingerprints found in the other. Default flag
+    at **25 %** (and at least 8 shared fingerprints).
+  - *Reworded*: passages (sentence windows of about 25 to 90 words) embedded with
+    **all-MiniLM-L6-v2** (int8 ONNX, 23 MB, onnxruntime on the CPU, tokenizer in plain
+    Python; no torch). Two passages match at cosine **≥ 0.80**; score = share of a
+    document's passages that match without being exact copies. Default flag at **30 %**.
+    Embeddings are stored per submission; each upload is compared with every earlier
+    submission (and, optionally, earlier batches of the same subject).
+  - *Code* (practicals): code blocks are detected (monospaced runs in Word plus a line
+    classifier), tokenised with identifiers → `V`, strings → `S`, numbers → `N`, comments,
+    spacing and `#include`/`import` lines dropped (keywords and standard names kept), and
+    winnowed (12 tokens, window 6), so renamed variables and reformatting still match.
+    Default flag at **40 %**.
+  - *Expected content is ignored*: (a) anything in the starter/template files; (b) text,
+    passages or code present in **≥ 40 %** of the submissions (from 5 submissions on), e.g.
+    the standard functions every correct program uses; (c) shared code runs shorter than
+    24 tokens (single standard calls).
+  - Checks run in the **`uploaddesk-worker`** container (`manage.py uploaddesk_worker`, a
+    DB-backed job table), never in the request; the results page shows live progress.
+    When a submission closes, everything is checked once more against the full set.
+- **Barred students** (`uploaddesk/integrity.py`): at sign-in and upload ExamDesk asks
+  AxonDesk (`POST {AXONDESK_INTEGRITY_URL}`, `Authorization: Bearer
+  {AXONDESK_INTEGRITY_TOKEN}`, body `{"tenant", "roll"}`, for each of the college's
+  AxonDesk tenants) whether the roll number is barred from submissions; barred students
+  are refused with a clear message and the refusal is audit-logged with AxonDesk's
+  reason. Optionally (per submission) students ExamDesk auto-submitted for violations are
+  refused too. **Unreachable AxonDesk = refused (fail-closed)** by default, with answers
+  cached 60 s and outages 20 s: otherwise a barred student could upload simply while
+  AxonDesk is down, while an honest student only waits a minute. Set
+  `UPLOADDESK_INTEGRITY_FAIL_MODE=open` during a planned AxonDesk outage. With no AxonDesk
+  tenant on the college or no token, the AxonDesk check is skipped.
+- **Host routing** (`uploaddesk/middleware.py`): requests for a host in `UPLOADDESK_HOSTS`
+  use `uploaddesk/urls_public.py` (student pages and health checks only; staff pages are
+  404 there). `/upload/` on the ExamDesk host redirects to it. Cookies are host-only
+  (`__Host-` prefix), so the two sites never share a session.
+
+### Adding uploaddesk.codexonic.cloud to the VPS
+
+1. DNS: an **A record `uploaddesk` → `187.4.218.249`** (the same IP as `examdesk`).
+2. On the server: `cd /opt/examdesk && sudo deploy/update.sh` (adds the
+   `uploaddesk-worker` service and the `examdesk-uploads` volume; the image now includes
+   the 23 MB model), then `sudo deploy/add-uploaddesk.sh uploaddesk.codexonic.cloud`.
+   That records `UPLOADDESK_DOMAIN`, extends `DJANGO_ALLOWED_HOSTS` and
+   `DJANGO_CSRF_TRUSTED_ORIGINS`, creates `AXONDESK_INTEGRITY_TOKEN` if missing, restarts the
+   containers, writes `/etc/caddy/sites/uploaddesk.caddy` (25 MB request limit; see
+   `deploy/uploaddesk.caddy.example`), reloads Caddy and checks the site.
+3. Put the same `AXONDESK_INTEGRITY_TOKEN` value in AxonDesk's `deploy/.env.production`
+   and restart AxonDesk (its "Integrity API" section). Local development needs nothing:
+   the student pages are at `/upload/`; run `python manage.py uploaddesk_fetch_model` once
+   for the reworded-copy model and `python manage.py uploaddesk_worker --loop 5` for checks.
+
 ## Local development
 
 Windows (PowerShell) or any shell with Python 3.13:
@@ -285,6 +432,10 @@ file `/etc/caddy/sites/examdesk.caddy`. AxonDesk publishes its web container on
 | `AXONDESK_ISSUER` (`https://axondesk.codexonic.cloud`), `AXONDESK_JWKS_URL` | Attestation verification |
 | `EXAMDESK_SUPERUSER(_PASSWORD)`, `EXAMDESK_ADMIN_USER`, `EXAMDESK_ADMIN_PASSWORD` | First-run accounts |
 | `SCHEDULER_INTERVAL_SECONDS` (15) | Server-side auto-submit sweep |
+| `UPLOADDESK_DOMAIN` | UploadDesk host (becomes `UPLOADDESK_HOSTS`); set by `deploy/add-uploaddesk.sh` |
+| `AXONDESK_INTEGRITY_TOKEN`, `AXONDESK_INTEGRITY_URL` | Barred-from-submissions lookup in AxonDesk (same token on both sides) |
+| `UPLOADDESK_INTEGRITY_FAIL_MODE` (`closed`) | `open` lets uploads through while AxonDesk cannot be reached |
+| `UPLOADDESK_WORKER_CPUS` (2), `UPLOADDESK_WORKER_MEMORY` (1536m), `UPLOADDESK_EMBED_THREADS` (2) | Copy-check worker limits |
 
 The compose file also sets `DJANGO_DEBUG=false` and `EXAMDESK_TRUST_PROXY=true`.
 Containers run read-only, as a non-root user, with all capabilities dropped.
@@ -325,6 +476,7 @@ software sees the phone under the desk.
 accounts/   College (tenant), staff users, audit log, settings, security headers
 academics/  classes, students, topics, questions; CSV/XLSX/Google Sheets import
 exams/      exams, attempts, randomisation, policy, attestation, monitor, student API
+uploaddesk/ document submissions: upload validation, extraction, copy detection, worker
 templates/  server-rendered pages        static/  CSS, vanilla JS, brand mark
 deploy/     install/update/backup/restore/status scripts for the shared VPS
 ```

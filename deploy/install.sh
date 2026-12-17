@@ -58,13 +58,14 @@ if [ -f "$ENV_FILE" ]; then
   existing_port="$(env_get EXAMDESK_PORT)"
   PORT="${PORT:-${existing_port:-$DEFAULT_PORT}}"
   tmp="$(mktemp)"
+  upload_domain="$(env_get UPLOADDESK_DOMAIN)"  # kept: see deploy/add-uploaddesk.sh
   grep -vE '^(EXAMDESK_DOMAIN|EXAMDESK_PORT|DJANGO_ALLOWED_HOSTS|DJANGO_CSRF_TRUSTED_ORIGINS)=' "$ENV_FILE" > "$tmp"
   {
     cat "$tmp"
     echo "EXAMDESK_DOMAIN=$DOMAIN"
     echo "EXAMDESK_PORT=$PORT"
-    echo "DJANGO_ALLOWED_HOSTS=$DOMAIN,127.0.0.1,localhost"
-    echo "DJANGO_CSRF_TRUSTED_ORIGINS=https://$DOMAIN"
+    echo "DJANGO_ALLOWED_HOSTS=$(allowed_hosts "$DOMAIN" "$upload_domain")"
+    echo "DJANGO_CSRF_TRUSTED_ORIGINS=$(csrf_origins "$DOMAIN" "$upload_domain")"
   } > "$ENV_FILE"
   rm -f "$tmp"
   FIRST_RUN=0
@@ -120,31 +121,7 @@ dc run --rm --no-deps web manage bootstrap --college "$COLLEGE"
 # ---------------------------------------------------------------- Caddy
 if [ "$USE_CADDY" -eq 1 ]; then
   info "Publishing https://$DOMAIN through Caddy"
-  site="$CADDY_SITES_DIR/$PROJECT.caddy"
-  cat > "$site" <<CADDY
-# ExamDesk - written by deploy/install.sh. Re-running the installer rewrites it.
-$DOMAIN {
-	encode zstd gzip
-	# Caddy replaces any client-sent X-Forwarded-For with the real peer address;
-	# ExamDesk trusts only that last hop for its network allow-list.
-	reverse_proxy 127.0.0.1:$PORT
-	header {
-		-Server
-	}
-	log {
-		output file /var/log/caddy/$PROJECT.log {
-			roll_size 20mb
-			roll_keep 5
-		}
-	}
-}
-CADDY
-  chmod 644 "$site"
-  mkdir -p /var/log/caddy && chown caddy:caddy /var/log/caddy 2>/dev/null || true
-  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null || die "Caddy rejected $site"
-  chown -R caddy:caddy /var/log/caddy 2>/dev/null || true
-  systemctl reload caddy
-  ok "Caddy reloaded"
+  write_caddy_site "$PROJECT" "$DOMAIN" "$PORT"
 
   info "Checking https://$DOMAIN (certificate issuance can take a minute)"
   for _ in $(seq 1 24); do
@@ -172,4 +149,5 @@ if [ "$FIRST_RUN" -eq 1 ]; then
   echo "  Change them after the first sign-in."
 fi
 echo
+[ -z "$(env_get UPLOADDESK_DOMAIN)" ] && echo "  UploadDesk (document submissions): sudo deploy/add-uploaddesk.sh uploaddesk.<your domain>"
 echo "  Status: ./deploy/status.sh   Update: ./deploy/update.sh   Backup: ./deploy/backup.sh"

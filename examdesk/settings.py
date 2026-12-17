@@ -48,11 +48,14 @@ INSTALLED_APPS = [
     "accounts",
     "academics",
     "exams",
+    "uploaddesk",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "accounts.middleware.SecurityHeadersMiddleware",
+    # Before CommonMiddleware: picks the URLconf for uploaddesk.<domain>.
+    "uploaddesk.middleware.UploadDeskHostMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -229,9 +232,86 @@ RECOVERY_CODE_TTL_SECONDS = 10 * 60
 RECOVERY_CODE_MAX_TRIES = 5  # wrong entries before the code is invalidated
 RECOVERY_RATE_PER_ATTEMPT = (20, 300)  # code entries per attempt per 5 minutes
 
+# ------------------------------------------------------------------ mobile exams (camera proctored)
+# Exam.mobile_proctored replaces the AxonDesk lab-PC check with the phone's front camera.
+# Face tracking (MediaPipe Face Landmarker) runs in the student's browser; the browser
+# reports proctoring events and the server alone decides which of them are violations.
+#
+# Per event kind:
+#   violation_ms   one continuous episode at least this long is a violation (None: never)
+#   min_confidence episodes below this detector confidence never count
+#   repeat         (n, seconds): n episodes of at least report_ms within this window count as one violation
+#   report_ms      the browser reports an episode once it lasted this long (shorter ones are noise)
+# Tuned so a glance down at the phone, a blink, a head tilt or a moment out of frame is not a
+# violation: looking away needs 6 s without a break (or 4 separate looks of 1.5 s within 2 minutes),
+# and head/eye angles are measured from the student's own baseline taken at the face check.
+PROCTOR_RULES = {
+    "no_face": {"violation_ms": 5000, "min_confidence": 0.5, "repeat": (3, 120), "report_ms": 1500},
+    "multiple_faces": {"violation_ms": 2000, "min_confidence": 0.6, "repeat": (2, 120), "report_ms": 1000},
+    "looking_away": {"violation_ms": 6000, "min_confidence": 0.6, "repeat": (4, 120), "report_ms": 1500},
+    "camera_muted": {"violation_ms": 3000, "min_confidence": 0.0, "repeat": None, "report_ms": 1000},
+    "camera_ended": {"violation_ms": 0, "min_confidence": 0.0, "repeat": None, "report_ms": 0},
+    "orientation": {"violation_ms": 2000, "min_confidence": 0.0, "repeat": (3, 120), "report_ms": 1000},
+    "long_press": {"violation_ms": None, "min_confidence": 0.0, "repeat": (3, 60), "report_ms": 600},
+    "selection": {"violation_ms": None, "min_confidence": 0.0, "repeat": (3, 60), "report_ms": 0},
+    "context_menu": {"violation_ms": None, "min_confidence": 0.0, "repeat": (3, 60), "report_ms": 0},
+    "face_too_far": {"violation_ms": None, "min_confidence": 0.0, "repeat": None, "report_ms": 3000},
+    "face_too_close": {"violation_ms": None, "min_confidence": 0.0, "repeat": None, "report_ms": 3000},
+    "poor_light": {"violation_ms": None, "min_confidence": 0.0, "repeat": None, "report_ms": 3000},
+    "tracking_unavailable": {"violation_ms": None, "min_confidence": 0.0, "repeat": None, "report_ms": 0},
+}
+# Face tracking frame rate on the phone (frames analysed per second).
+PROCTOR_FPS = 5
+# The browser sends a camera heartbeat every PROCTOR_HEARTBEAT_SECONDS; questions are only
+# served while the last one is fresher than PROCTOR_CAMERA_STALE_SECONDS. A stale heartbeat
+# is never a violation by itself (mobile data drops), it only pauses the paper until the
+# browser reports the camera again.
+PROCTOR_HEARTBEAT_SECONDS = 10
+PROCTOR_CAMERA_STALE_SECONDS = 60
+PROCTOR_MAX_EVENTS_PER_BATCH = 40
+PROCTOR_EVENT_RATE = (240, 60)  # events per attempt per minute
+PROCTOR_MAX_EVENT_AGE_SECONDS = 30 * 60  # a queued event older than this is dated "now - 30 min"
+# Snapshots: small JPEGs from the front camera, every PROCTOR_SNAPSHOT_SECONDS and on violations.
+PROCTOR_SNAPSHOT_SECONDS = 30
+PROCTOR_SNAPSHOT_MAX_BYTES = 150 * 1024
+PROCTOR_SNAPSHOT_MAX_SIDE = 640
+PROCTOR_SNAPSHOT_RATE = (8, 60)  # uploads per attempt per minute
+PROCTOR_RETENTION_CHOICES = (7, 30, 90, 180)  # days; Exam.snapshot_retention_days
+
 SIGNIN_RATE_PER_IP = (30, 300)  # 30 attempts per 5 minutes per IP
 SIGNIN_RATE_PER_ROLL = (8, 300)  # 8 attempts per 5 minutes per college roll number
 LOGIN_RATE_PER_IP = (20, 300)
+
+# ------------------------------------------------------------------ UploadDesk
+# Document submissions with copy detection (uploaddesk/). Students use their own
+# host (e.g. uploaddesk.codexonic.cloud), served by this same app: requests for a
+# host in UPLOADDESK_HOSTS get uploaddesk/urls_public.py. Every host must also be in
+# DJANGO_ALLOWED_HOSTS. Empty (local development): the student pages are at /upload/.
+UPLOADDESK_HOSTS = [h.lower() for h in env_list("UPLOADDESK_HOSTS")]
+# Uploaded files: outside the (read-only) image, on the uploads volume in production.
+MEDIA_ROOT = Path(os.getenv("UPLOADDESK_MEDIA_ROOT", str(BASE_DIR / "media")))
+# No MEDIA_URL route: files are only served through permission-checked views.
+FILE_UPLOAD_TEMP_DIR = os.getenv("UPLOADDESK_TEMP_DIR") or None
+FILE_UPLOAD_PERMISSIONS = 0o640
+UPLOADDESK_MAX_BYTES = int(os.getenv("UPLOADDESK_MAX_BYTES", str(20 * 1024 * 1024)))
+UPLOADDESK_PARSE_TIMEOUT = int(os.getenv("UPLOADDESK_PARSE_TIMEOUT", "30"))  # seconds per file
+UPLOADDESK_PARSE_ISOLATE = env_bool("UPLOADDESK_PARSE_ISOLATE", True)  # parse in a child process
+# Embeddings for reworded-copy detection: "auto" (ONNX model when present, else
+# lexical), "onnx" (required) or "lexical". See uploaddesk/embeddings.py.
+UPLOADDESK_EMBEDDING = os.getenv("UPLOADDESK_EMBEDDING", "auto").strip().lower()
+UPLOADDESK_MODEL_DIR = os.getenv("UPLOADDESK_MODEL_DIR", str(BASE_DIR / ".model-cache"))
+UPLOADDESK_EMBED_THREADS = int(os.getenv("UPLOADDESK_EMBED_THREADS", "2"))
+UPLOADDESK_LEXICAL_THRESHOLD = 0.6
+UPLOADDESK_SIGNIN_RATE_PER_IP = (40, 300)
+UPLOADDESK_SIGNIN_RATE_PER_ROLL = (8, 300)
+# AxonDesk "barred from submissions" lookup (see uploaddesk/integrity.py).
+AXONDESK_INTEGRITY_URL = os.getenv("AXONDESK_INTEGRITY_URL", f"{AXONDESK_ISSUER}/api/v1/integrity/barred/")
+AXONDESK_INTEGRITY_TOKEN = os.getenv("AXONDESK_INTEGRITY_TOKEN", "")
+UPLOADDESK_INTEGRITY_FAIL_MODE = os.getenv("UPLOADDESK_INTEGRITY_FAIL_MODE", "closed").strip().lower()
+UPLOADDESK_INTEGRITY_CACHE_SECONDS = int(os.getenv("UPLOADDESK_INTEGRITY_CACHE_SECONDS", "60"))
+UPLOADDESK_INTEGRITY_DOWN_CACHE_SECONDS = int(os.getenv("UPLOADDESK_INTEGRITY_DOWN_CACHE_SECONDS", "20"))
+if UPLOADDESK_INTEGRITY_FAIL_MODE not in ("open", "closed"):
+    raise ImproperlyConfigured("UPLOADDESK_INTEGRITY_FAIL_MODE must be 'open' or 'closed'")
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 LOGGING = {
@@ -250,3 +330,5 @@ if TESTING:
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
     LOGGING["loggers"]["django.request"]["level"] = "CRITICAL"
     LOGGING["loggers"]["examdesk"]["level"] = "CRITICAL"
+    # Parse uploads in-process (fast); the child-process path has its own tests.
+    UPLOADDESK_PARSE_ISOLATE = False

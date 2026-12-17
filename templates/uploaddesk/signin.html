@@ -1,0 +1,29 @@
+{% extends "uploaddesk/student_base.html" %}{% load ui %}
+{% block title %}Submit a document{% endblock %}
+{% block main_class %}student-main narrow{% endblock %}
+{% block content %}
+<div class="auth-head"><span class="eyebrow">Students</span><h1>Submit your work</h1><p class="t-subtitle">Use the submission code from your faculty, your roll number and your student ID.</p></div>
+{% if refusal %}<div class="notice error mb" role="alert">{% icon "lock" %}<span>{{ refusal.message }}</span></div>{% endif %}
+<form method="post" class="auth-card" autocomplete="off" novalidate>{% csrf_token %}
+  {% if error %}<div class="notice error" role="alert">{% icon "alert" %}<span>{{ error }}</span></div>{% endif %}
+  <div class="field required">
+    <label for="code">Submission code</label>
+    <input id="code" name="code" type="text" class="code-input" maxlength="6" required autofocus value="{{ form.code.value|default:'' }}" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-describedby="code-help">
+    <span class="help" id="code-help">6 characters, from your faculty.</span>
+  </div>
+  <div class="field required">
+    <label for="roll_no">Roll number</label>
+    <input id="roll_no" name="roll_no" type="text" maxlength="40" required value="{{ form.roll_no.value|default:'' }}" autocorrect="off" autocapitalize="characters" spellcheck="false">
+  </div>
+  <div class="field">
+    <label for="student_id">Student ID</label>
+    <input id="student_id" name="student_id" type="text" maxlength="60" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-describedby="sid-help">
+    <span class="help" id="sid-help">As issued by your college. Leave empty only if you were not given one.</span>
+  </div>
+  <button class="btn primary lg block" type="submit">Continue</button>
+</form>
+<ul class="check-list section-sm small muted">
+  <li><span>Only Word (.docx) and PDF files are accepted.</span></li>
+  <li><span>Every file is compared with your classmates' work by its content, on the college's own server. Renaming a file or changing its details makes no difference.</span></li>
+</ul>
+{% endblock %}

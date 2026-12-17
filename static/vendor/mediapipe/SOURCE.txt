@@ -1,0 +1,20 @@
+MediaPipe Tasks Vision, self-hosted for the mobile (camera-proctored) exam page.
+Nothing here is fetched from a CDN at runtime; the page loads these files from ExamDesk's own static files.
+
+Package   @mediapipe/tasks-vision 1.4.0 (Apache-2.0, see LICENSE.txt and NOTICE.txt)
+          https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-1.4.0.tgz
+Files     vision_bundle.js              package/vision_bundle.js (IIFE build, global "Vision"); the trailing
+                                         sourceMappingURL comment is removed (the map is not shipped)
+          vision_wasm_internal.js       package/wasm/vision_wasm_internal.js
+          vision_wasm_internal.wasm     package/wasm/vision_wasm_internal.wasm
+Model     face_landmarker.task (float16, version 1, Apache-2.0)
+          https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+
+SHA-256
+  64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff  face_landmarker.task
+  f576c8eb51efd419e700b13c5802cfb9df1d150e1ada442a73eb1194bb2683e3  vision_wasm_internal.wasm
+  6923fb81cd329cc178bf6431810b075a5318ed82d4727ed0c14b99b4657159bb  vision_wasm_internal.js
+  245ac2d460ffe5aacc2d84fcb86a615bda69f98fb30eda9e69c14b108dc04da6  vision_bundle.js (as published, before the comment was removed)
+
+To update: download the new package and model from the URLs above, replace the files, update this note,
+and test the mobile exam page (CSP: script-src 'self' 'wasm-unsafe-eval' on that page only).

@@ -20,6 +20,10 @@
         <a class="nav-link" href="{% url 'question_list' %}">{% icon "bank" %}<span>Question bank</span></a>
         <a class="nav-link" href="{% url 'exam_list' %}?view=past">{% icon "history" %}<span>History</span></a>
       </div>
+      <div class="nav-group">
+        <div class="nav-group-label">UploadDesk</div>
+        <a class="nav-link" href="{% url 'upload_list' %}">{% icon "upload" %}<span>Submissions</span></a>
+      </div>
       {% if user.is_college_admin %}
       <div class="nav-group">
         <div class="nav-group-label">Academics</div>

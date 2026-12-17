@@ -24,6 +24,15 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements/base.txt
 
+      - name: Cache the UploadDesk embedding model
+        uses: actions/cache@v4
+        with:
+          path: .model-cache
+          key: uploaddesk-model-${{ hashFiles('uploaddesk/model_manifest.py') }}
+
+      - name: Fetch the UploadDesk embedding model (pinned, SHA-256 checked)
+        run: python uploaddesk/model_manifest.py .model-cache
+
       - name: Django checks and missing migrations
         run: |
           python manage.py check
@@ -44,4 +53,6 @@ jobs:
           sh -n scripts/docker_entrypoint.sh
 
       - name: Tests
+        env:
+          UPLOADDESK_REQUIRE_MODEL: "1"  # the reworded-copy tests must run, not skip
         run: python manage.py test -v 2

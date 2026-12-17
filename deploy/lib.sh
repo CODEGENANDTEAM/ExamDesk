@@ -90,6 +90,52 @@ probe_ready() {
     "http://127.0.0.1:${port}/healthz/ready/"
 }
 
+# DJANGO_ALLOWED_HOSTS / DJANGO_CSRF_TRUSTED_ORIGINS for ExamDesk plus, when set, UploadDesk.
+allowed_hosts() {
+  local up="${2:-}"
+  echo "$1${up:+,$up},127.0.0.1,localhost"
+}
+csrf_origins() {
+  local up="${2:-}"
+  echo "https://$1${up:+,https://$up}"
+}
+
+# Write and activate one Caddy site file: write_caddy_site <file-name> <domain> <port> [<request body limit>]
+write_caddy_site() {
+  local name="$1" domain="$2" port="$3" body="${4:-}" site
+  site="$CADDY_SITES_DIR/$name.caddy"
+  {
+    echo "# $name - written by deploy/install.sh or deploy/add-uploaddesk.sh. Re-running them rewrites it."
+    echo "$domain {"
+    echo "	encode zstd gzip"
+    if [ -n "$body" ]; then
+      echo "	# Uploads are refused above this size before they reach the app."
+      echo "	request_body {"
+      echo "		max_size $body"
+      echo "	}"
+    fi
+    echo "	# Caddy replaces any client-sent X-Forwarded-For with the real peer address;"
+    echo "	# ExamDesk trusts only that last hop for its network allow-list."
+    echo "	reverse_proxy 127.0.0.1:$port"
+    echo "	header {"
+    echo "		-Server"
+    echo "	}"
+    echo "	log {"
+    echo "		output file /var/log/caddy/$name.log {"
+    echo "			roll_size 20mb"
+    echo "			roll_keep 5"
+    echo "		}"
+    echo "	}"
+    echo "}"
+  } > "$site"
+  chmod 644 "$site"
+  mkdir -p /var/log/caddy && chown caddy:caddy /var/log/caddy 2>/dev/null || true
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null || die "Caddy rejected $site"
+  chown -R caddy:caddy /var/log/caddy 2>/dev/null || true
+  systemctl reload caddy
+  ok "Caddy reloaded ($site)"
+}
+
 latest_backup() {
   [ -d "$BACKUP_DIR" ] || return 0
   find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d | sort | tail -n1
